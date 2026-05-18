@@ -4,12 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:tabuapp/core/theme/tabu_theme.dart';
+import 'package:tabuapp/screens/screens_auth/acess_code_screen/acess_code_screen.dart';
 import 'package:tabuapp/screens/screens_auth/register_screen/register_screen.dart';
 import 'package:tabuapp/services/services_app/auth_service.dart';
 import 'package:tabuapp/widgets/main_navigation.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// Quando [showRegister] é false, oculta o link "Criar uma conta"
+  /// e exibe um botão para voltar à tela de código de acesso.
+  final bool showRegister;
+
+  const LoginScreen({super.key, this.showRegister = true});
+
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -45,9 +51,6 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
-    print('\n╔════════════════════════════════════════╗');
-    print('║   🎭 TABU LOGIN SCREEN INICIALIZADA   ║');
-    print('╚════════════════════════════════════════╝\n');
 
     _bgController =
         AnimationController(vsync: this, duration: const Duration(seconds: 10))
@@ -84,7 +87,6 @@ class _LoginScreenState extends State<LoginScreen>
 
   @override
   void dispose() {
-    print('\n🗑️  [LOGIN] Tela destruída - limpando recursos\n');
     _bgController.dispose();
     _entryController.dispose();
     _shakeController.dispose();
@@ -138,20 +140,11 @@ class _LoginScreenState extends State<LoginScreen>
     _triggerHapticFeedback();
     _triggerShakeAnimation();
     _triggerErrorPulse();
-    print('💥 [LOGIN UI] Feedback de erro: "$main"');
   }
 
   Future<void> _login() async {
-    print('\n═══════════════════════════════════════');
-    print('🔐 [LOGIN UI] Tentativa de login iniciada');
-    print('⏰ Timestamp: ${DateTime.now().toIso8601String()}');
-
     final email = _emailController.text.trim();
     final senha = _passwordController.text;
-
-    print('📧 Email: "$email"');
-    print(
-        '🔒 Senha: ${senha.isEmpty ? "(vazia)" : "[${senha.length} chars]"}');
 
     if (email.isEmpty && senha.isEmpty) {
       _setError(
@@ -187,7 +180,6 @@ class _LoginScreenState extends State<LoginScreen>
       _isLoading = true;
       _clearErrors();
     });
-    print('🔄 [LOGIN UI] Loading ativado, chamando AuthService...');
 
     try {
       final credential = await _authService.signInWithEmail(
@@ -202,8 +194,6 @@ class _LoginScreenState extends State<LoginScreen>
         _setError(main: 'Erro ao obter usuário. Tente novamente.');
         return;
       }
-
-      print('✅ [LOGIN UI] Auth OK — UID: $uid');
 
       final snap = await FirebaseDatabase.instance.ref('Users/$uid').get();
       if (!mounted) return;
@@ -226,7 +216,6 @@ class _LoginScreenState extends State<LoginScreen>
 
       final isAdmin = adminSnap.exists && adminSnap.value == true;
 
-      print('🚀 [LOGIN UI] Navegando para TabuShell...');
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
           builder: (_) => TabuShell(userData: userData, isAdmin: isAdmin),
@@ -234,37 +223,20 @@ class _LoginScreenState extends State<LoginScreen>
         (route) => false,
       );
     } catch (e) {
-      print('❌ [LOGIN UI] ERRO: $e');
       if (mounted) _applyFirebaseError(e.toString(), email);
     }
-
-    print('═══════════════════════════════════════\n');
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Mapeia QUALQUER formato de erro do Firebase para mensagens em português.
-  // Funciona com: código normalizado, mensagem bruta em inglês, PlatformException,
-  // erros de Web (Firebase JS SDK) e erros genéricos.
-  // ─────────────────────────────────────────────────────────────────────────
   void _applyFirebaseError(String rawError, String email) {
-    print('🔍 _applyFirebaseError chamado com: "$rawError"');
-
-    // Normaliza tudo para minúsculas e remove prefixos comuns
     final code = rawError
         .toLowerCase()
         .replaceAll('exception: ', '')
         .replaceAll('firebaseexception: ', '')
         .replaceAll('platformexception: ', '')
-        .replaceAll('firebase_auth/firebase_auth.dart:', '')
         .trim();
 
-    print('🔍 Code processado: "$code"');
-
-    // ── Usuário não cadastrado ─────────────────────────────────────────────
     if (code.contains('user-not-found') ||
-        code.contains('user_not_found') ||
         code.contains('no user record') ||
-        code.contains('user not found') ||
         code.contains('there is no user')) {
       _setError(
         main: 'E-mail não cadastrado.',
@@ -272,22 +244,12 @@ class _LoginScreenState extends State<LoginScreen>
         emailError: true,
       );
       _emailFocus.requestFocus();
-
-    // ── Senha errada / credenciais inválidas ───────────────────────────────
     } else if (code.contains('wrong-password') ||
-        code.contains('wrong_password') ||
         code.contains('invalid-credential') ||
-        code.contains('invalid_credential') ||
         code.contains('invalid-login-credentials') ||
-        code.contains('invalid_login_credentials') ||
-        // Mensagens brutas do Firebase JS SDK (Web)
         code.contains('supplied auth credential') ||
-        code.contains('credential is incorrect') ||
-        code.contains('malformed or has expired') ||
         code.contains('invalid credential') ||
-        code.contains('password is invalid') ||
-        code.contains('auth credential') ||
-        code.contains('incorrect') && code.contains('credential')) {
+        code.contains('password is invalid')) {
       _setError(
         main: 'E-mail ou senha incorretos.',
         hint: 'Verifique os dados ou redefina sua senha.',
@@ -295,55 +257,35 @@ class _LoginScreenState extends State<LoginScreen>
       );
       _passwordController.clear();
       _passwordFocus.requestFocus();
-
-    // ── Conta desativada ───────────────────────────────────────────────────
     } else if (code.contains('user-disabled') ||
-        code.contains('user_disabled') ||
-        code.contains('account has been disabled') ||
-        code.contains('user account is disabled')) {
+        code.contains('account has been disabled')) {
       _setError(
         main: 'Esta conta foi desativada.',
         hint: 'Entre em contato com o suporte.',
         emailError: true,
       );
-
-    // ── Muitas tentativas ──────────────────────────────────────────────────
     } else if (code.contains('too-many-requests') ||
-        code.contains('too_many_requests') ||
         code.contains('too many') ||
-        code.contains('unusual activity') ||
         code.contains('blocked')) {
       _setError(
         main: 'Muitas tentativas. Aguarde alguns minutos.',
         hint: 'Acesso temporariamente bloqueado por segurança.',
       );
-
-    // ── Sem conexão / timeout ──────────────────────────────────────────────
     } else if (code.contains('network') ||
         code.contains('timeout') ||
-        code.contains('network-request-failed') ||
-        code.contains('network_request_failed') ||
-        code.contains('failed') && code.contains('connect') ||
-        code.contains('unable to resolve') ||
         code.contains('socket')) {
       _setError(
         main: 'Sem conexão com a internet.',
         hint: 'Verifique seu Wi-Fi ou dados móveis.',
       );
-
-    // ── E-mail inválido ────────────────────────────────────────────────────
     } else if (code.contains('invalid-email') ||
-        code.contains('invalid_email') ||
         code.contains('invalid email')) {
       _setError(
         main: 'Digite um e-mail válido.',
         hint: 'Ex: seunome@gmail.com',
         emailError: true,
       );
-
-    // ── Fallback — nunca exibe mensagem em inglês ──────────────────────────
     } else {
-      print('⚠️ ERRO NÃO MAPEADO (fallback): $code');
       _setError(
         main: 'Não foi possível entrar. Tente novamente.',
         hint: 'Se o problema persistir, contate o suporte.',
@@ -352,7 +294,6 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   void _goToRegister() {
-    print('\n🔀 [LOGIN UI] Navegando para RegisterScreen...');
     Navigator.of(context).push(
       PageRouteBuilder(
         pageBuilder: (_, animation, __) => const RegisterScreen(),
@@ -369,7 +310,6 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   void _forgotPassword() {
-    print('\n🔑 [LOGIN UI] Recuperação de senha solicitada');
     final email = _emailController.text.trim();
 
     if (email.isEmpty) {
@@ -399,16 +339,14 @@ class _LoginScreenState extends State<LoginScreen>
     }).catchError((e) {
       if (!mounted) return;
       final code = e.toString().toLowerCase();
-
-      if (code.contains('user-not-found') ||
-          code.contains('no user record') ||
-          code.contains('user not found')) {
+      if (code.contains('user-not-found') || code.contains('no user record')) {
         _setError(
           main: 'E-mail não cadastrado.',
           hint: 'Verifique o endereço ou crie uma conta.',
           emailError: true,
         );
-      } else if (code.contains('invalid-email') || code.contains('invalid email')) {
+      } else if (code.contains('invalid-email') ||
+          code.contains('invalid email')) {
         _setError(
           main: 'Digite um e-mail válido.',
           hint: 'Ex: seunome@gmail.com',
@@ -435,7 +373,7 @@ class _LoginScreenState extends State<LoginScreen>
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         child: Stack(children: [
-          // ── Fundo animado ───────────────────────────────────────────────
+          // Fundo animado
           Positioned.fill(
             child: AnimatedBuilder(
               animation: _bgController,
@@ -444,7 +382,7 @@ class _LoginScreenState extends State<LoginScreen>
             ),
           ),
 
-          // ── Faixa de gradiente no topo ──────────────────────────────────
+          // Faixa neon no topo
           Positioned(
               top: 0,
               left: 0,
@@ -460,7 +398,7 @@ class _LoginScreenState extends State<LoginScreen>
                     TabuColors.rosaDeep,
                   ])))),
 
-          // ── Conteúdo principal ──────────────────────────────────────────
+          // Conteúdo
           SafeArea(
             child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
@@ -484,7 +422,7 @@ class _LoginScreenState extends State<LoginScreen>
                               color: TabuColors.dim)),
                       const SizedBox(height: 36),
 
-                      // ── Campo e-mail ───────────────────────────────────
+                      // Campo e-mail
                       AnimatedBuilder(
                         animation: _shake,
                         builder: (context, child) {
@@ -507,7 +445,7 @@ class _LoginScreenState extends State<LoginScreen>
                       ),
                       const SizedBox(height: 16),
 
-                      // ── Campo senha ────────────────────────────────────
+                      // Campo senha
                       AnimatedBuilder(
                         animation: _shake,
                         builder: (context, child) {
@@ -548,7 +486,7 @@ class _LoginScreenState extends State<LoginScreen>
                         ),
                       ),
 
-                      // ── Bloco de erro com pulse animation ──────────────
+                      // Bloco de erro
                       AnimatedSwitcher(
                         duration: const Duration(milliseconds: 220),
                         transitionBuilder: (child, animation) =>
@@ -604,7 +542,8 @@ class _LoginScreenState extends State<LoginScreen>
                                                       .withOpacity(0.55),
                                                   fontSize: 10,
                                                   letterSpacing: 0.5,
-                                                  fontStyle: FontStyle.italic)),
+                                                  fontStyle:
+                                                      FontStyle.italic)),
                                     ],
                                   ]),
                                 ),
@@ -616,33 +555,69 @@ class _LoginScreenState extends State<LoginScreen>
                       _LoginButton(isLoading: _isLoading, onTap: _login),
                       const SizedBox(height: 28),
 
-                      GestureDetector(
-                        onTap: _goToRegister,
-                        behavior: HitTestBehavior.opaque,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: RichText(
-                            text: TextSpan(
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontSize: 12, letterSpacing: 0.5),
-                                children: [
-                                  const TextSpan(text: 'Novo membro?  '),
-                                  TextSpan(
-                                      text: 'Criar uma conta',
-                                      style: theme.textTheme.labelLarge
-                                          ?.copyWith(
-                                              color: TabuColors.rosaPrincipal,
-                                              letterSpacing: 1,
-                                              fontSize: 12,
-                                              decoration:
-                                                  TextDecoration.underline,
-                                              decorationColor: TabuColors
-                                                  .rosaPrincipal
-                                                  .withOpacity(0.5))),
-                                ]),
+                      // ── Rodapé condicional ────────────────────────────
+                      if (widget.showRegister)
+                        // Fluxo normal: link para criar conta
+                        GestureDetector(
+                          onTap: _goToRegister,
+                          behavior: HitTestBehavior.opaque,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: RichText(
+                              text: TextSpan(
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontSize: 12, letterSpacing: 0.5),
+                                  children: [
+                                    const TextSpan(text: 'Novo membro?  '),
+                                    TextSpan(
+                                        text: 'Criar uma conta',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                                color: TabuColors.rosaPrincipal,
+                                                letterSpacing: 1,
+                                                fontSize: 12,
+                                                decoration:
+                                                    TextDecoration.underline,
+                                                decorationColor: TabuColors
+                                                    .rosaPrincipal
+                                                    .withOpacity(0.5))),
+                                  ]),
+                            ),
+                          ),
+                        )
+                      else
+                        // Fluxo do código de acesso: volta para o código
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.of(context).pushReplacement(
+                              MaterialPageRoute(
+                                  builder: (_) => const AccessCodeScreen()),
+                            );
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.arrow_back_ios,
+                                    size: 10,
+                                    color: TabuColors.subtle),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Voltar ao código de acesso',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: TabuColors.subtle,
+                                    fontSize: 11,
+                                    letterSpacing: 1,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
 
                       const SizedBox(height: 48),
                       Text('— TABU BAR & LOUNGE —',
@@ -658,7 +633,7 @@ class _LoginScreenState extends State<LoginScreen>
             ),
           ),
 
-          // ── Overlay de loading ──────────────────────────────────────────
+          // Loading overlay
           if (_isLoading)
             Positioned.fill(
               child: Container(
@@ -669,12 +644,13 @@ class _LoginScreenState extends State<LoginScreen>
                     height: 52,
                     decoration: BoxDecoration(
                         color: TabuColors.bgCard,
-                        border:
-                            Border.all(color: TabuColors.border, width: 0.8)),
+                        border: Border.all(
+                            color: TabuColors.border, width: 0.8)),
                     child: const Padding(
                         padding: EdgeInsets.all(15),
                         child: CircularProgressIndicator(
-                            strokeWidth: 1.5, color: TabuColors.rosaPrincipal)),
+                            strokeWidth: 1.5,
+                            color: TabuColors.rosaPrincipal)),
                   ),
                 ),
               ),
@@ -693,7 +669,9 @@ class _LogoSection extends StatelessWidget {
     final theme = Theme.of(context);
     return Column(children: [
       SizedBox(
-          width: 64, height: 64, child: CustomPaint(painter: _RosaGlowIcon())),
+          width: 64,
+          height: 64,
+          child: CustomPaint(painter: _RosaGlowIcon())),
       const SizedBox(height: 20),
       Text('TABU',
           style: theme.textTheme.displayMedium?.copyWith(
@@ -702,13 +680,16 @@ class _LogoSection extends StatelessWidget {
               fontWeight: FontWeight.w400,
               color: TabuColors.branco,
               height: 1,
-              shadows: [Shadow(color: TabuColors.glow, blurRadius: 24)])),
+              shadows: [
+                Shadow(color: TabuColors.glow, blurRadius: 24)
+              ])),
       const SizedBox(height: 6),
       Row(
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(width: 20, height: 1.5, color: TabuColors.rosaPrincipal),
+            Container(
+                width: 20, height: 1.5, color: TabuColors.rosaPrincipal),
             const SizedBox(width: 10),
             Text('LOUNGE',
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -717,7 +698,8 @@ class _LogoSection extends StatelessWidget {
                     fontSize: 10,
                     fontWeight: FontWeight.w700)),
             const SizedBox(width: 10),
-            Container(width: 20, height: 1.5, color: TabuColors.rosaPrincipal),
+            Container(
+                width: 20, height: 1.5, color: TabuColors.rosaPrincipal),
           ]),
     ]);
   }
@@ -743,7 +725,8 @@ class _RosaGlowIcon extends CustomPainter {
     canvas.drawCircle(Offset(cx + 4, cy - 1), 9, rosa);
     canvas.drawRRect(
         RRect.fromRectAndRadius(
-            Rect.fromLTWH(cx - 17, cy + 3, 34, 12), const Radius.circular(3)),
+            Rect.fromLTWH(cx - 17, cy + 3, 34, 12),
+            const Radius.circular(3)),
         rosa);
     final glow = Paint()
       ..color = TabuColors.glow
@@ -839,7 +822,9 @@ class _TabuTextField extends StatelessWidget {
           obscureText: obscureText,
           keyboardType: keyboardType,
           style: theme.textTheme.bodyLarge?.copyWith(
-              fontSize: 14, letterSpacing: 0.3, color: TabuColors.branco),
+              fontSize: 14,
+              letterSpacing: 0.3,
+              color: TabuColors.branco),
           decoration: InputDecoration(
               hintText: hint,
               hintStyle: theme.inputDecorationTheme.hintStyle,
@@ -851,12 +836,12 @@ class _TabuTextField extends StatelessWidget {
               suffixIcon: suffixIcon != null
                   ? GestureDetector(
                       onTap: onSuffixTap,
-                      child:
-                          Icon(suffixIcon, color: TabuColors.subtle, size: 18))
+                      child: Icon(suffixIcon,
+                          color: TabuColors.subtle, size: 18))
                   : null,
               border: InputBorder.none,
-              contentPadding:
-                  const EdgeInsets.symmetric(vertical: 16, horizontal: 4)),
+              contentPadding: const EdgeInsets.symmetric(
+                  vertical: 16, horizontal: 4)),
         ),
       ),
     ]);
@@ -900,13 +885,10 @@ class _LoginButtonState extends State<_LoginButton>
         HapticFeedback.lightImpact();
       },
       onTapUp: (_) {
-        print('🔥🔥🔥 BOTÃO ENTRAR CLICADO! 🔥🔥🔥');
         setState(() => _pressed = false);
         widget.onTap();
       },
-      onTapCancel: () {
-        setState(() => _pressed = false);
-      },
+      onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         width: double.infinity,
@@ -1031,7 +1013,8 @@ class _FundoEscuroPainter extends CustomPainter {
               colors: [
                 TabuColors.rosaDeep.withOpacity(0.10 + progress * 0.06),
                 Colors.transparent
-              ]).createShader(Rect.fromLTWH(0, 0, size.width, size.height)));
+              ]).createShader(
+                  Rect.fromLTWH(0, 0, size.width, size.height)));
   }
 
   @override

@@ -3,7 +3,7 @@ import { onSchedule }                        from "firebase-functions/v2/schedul
 import { onCall, HttpsError, onRequest } from "firebase-functions/v2/https";
 import { onValueWritten, onValueCreated }    from "firebase-functions/v2/database";
 import { initializeApp }                     from "firebase-admin/app";
-import { getDatabase, ServerValue }          from "firebase-admin/database";
+import { Database, getDatabase, ServerValue }          from "firebase-admin/database";
 import { getAuth }                           from "firebase-admin/auth";
 import { getMessaging }                      from "firebase-admin/messaging";
 import * as nodemailer                        from "nodemailer";
@@ -1543,101 +1543,164 @@ export const processarDenuncia = onCall<ProcessarDenunciaData>(
 //  - limparNotificationLocks (integrada aqui)
 // ══════════════════════════════════════════════════════════════════════════════
 export const manutencaoDiaria = onSchedule(
-  { schedule: "0 3 * * *", timeZone: "America/Sao_Paulo", region: "us-central1" },
+  { 
+    schedule: "0 3 * * *", 
+    timeZone: "America/Sao_Paulo", 
+    region: "us-central1",
+    // ✅ OTIMIZAÇÃO 1: Limitar recursos
+    memory: "256MiB",        // Reduz de 1GB padrão
+    timeoutSeconds: 300     // 5min ao invés de 9min padrão
+  },
   async () => {
     const db = getDatabase();
     const agora = Date.now();
     
     console.log("[manutencaoDiaria] Iniciando tarefas de manutenção...");
     
-    // ── 1. ARQUIVAR FESTAS VENCIDAS ───────────────────────────────────────
-    try {
-      const festasRef = db.ref("Festas");
-      const festasSnap = await festasRef
-        .orderByChild("status")
-        .equalTo("ativa")
-        .limitToFirst(100) // Limita query para reduzir custos
-        .get();
-      
-      if (festasSnap.exists()) {
-        const updates: Record<string, string> = {};
-        let count = 0;
-        
-        festasSnap.forEach((child) => {
-          const festa = child.val() as Record<string, unknown>;
-          const festaId = child.key as string;
-          const dataFim = festa?.data_fim as number | undefined;
-          
-          if (typeof dataFim === "number" && dataFim < agora) {
-            updates[`${festaId}/status`] = "arquivada";
-            count++;
-          }
-        });
-        
-        if (count > 0) {
-          await festasRef.update(updates);
-          console.log(`[manutencaoDiaria] ${count} festas arquivadas`);
-        }
-      }
-    } catch (err) {
-      console.error("[manutencaoDiaria] Erro ao arquivar festas:", err);
-    }
+    // ✅ OTIMIZAÇÃO 2: Rodar tarefas em paralelo com Promise.allSettled
+    const resultados = await Promise.allSettled([
+      arquivarFestasVencidas(db, agora),
+      limparLocksAntigos(db, agora),
+      limparContadoresAntigos(db, agora)
+    ]);
     
-    // ── 2. LIMPAR LOCKS DE NOTIFICAÇÃO ANTIGOS (>24h) ────────────────────
-    try {
-      const cutoff = agora - 24 * 60 * 60 * 1000;
-      const locksSnap = await db.ref("NotificationLocks/chat_msg")
-        .orderByChild("created_at")
-        .endAt(cutoff)
-        .limitToFirst(200) // Limita query
-        .get();
-      
-      if (locksSnap.exists()) {
-        const updates: Record<string, null> = {};
-        locksSnap.forEach((child) => {
-          updates[child.key!] = null;
-        });
-        
-        await db.ref("NotificationLocks/chat_msg").update(updates);
-        console.log(`[manutencaoDiaria] ${Object.keys(updates).length} locks removidos`);
+    // Log dos resultados
+    resultados.forEach((resultado, idx) => {
+      const tarefa = ["Arquivar festas", "Limpar locks", "Limpar contadores"][idx];
+      if (resultado.status === "rejected") {
+        console.error(`[manutencaoDiaria] ${tarefa} falhou:`, resultado.reason);
+      } else {
+        console.log(`[manutencaoDiaria] ${tarefa} concluída`);
       }
-    } catch (err) {
-      console.error("[manutencaoDiaria] Erro ao limpar locks:", err);
-    }
-    
-    // ── 3. LIMPAR CONTADORES DE NOTIFICAÇÕES ANTIGOS (>7 dias) ───────────
-    try {
-      const sevenDaysAgo = new Date(agora - 7 * 24 * 60 * 60 * 1000);
-      const cutoffKey = `${sevenDaysAgo.getUTCFullYear()}-${String(sevenDaysAgo.getUTCMonth() + 1).padStart(2, "0")}-${String(sevenDaysAgo.getUTCDate()).padStart(2, "0")}`;
-      
-      const countsSnap = await db.ref("NotificationsDailyCount")
-        .limitToFirst(50) // Processa apenas 50 usuários por dia
-        .get();
-      
-      if (countsSnap.exists()) {
-        const updates: Record<string, null> = {};
-        countsSnap.forEach((userChild) => {
-          const uid = userChild.key as string;
-          userChild.forEach((dateChild) => {
-            const dateKey = dateChild.key as string;
-            if (dateKey < cutoffKey) {
-              updates[`NotificationsDailyCount/${uid}/${dateKey}`] = null;
-            }
-          });
-        });
-        
-        if (Object.keys(updates).length > 0) {
-          await db.ref().update(updates);
-          console.log(`[manutencaoDiaria] ${Object.keys(updates).length} contadores antigos removidos`);
-        }
-      }
-    } catch (err) {
-      console.error("[manutencaoDiaria] Erro ao limpar contadores:", err);
-    }
+    });
     
     console.log("[manutencaoDiaria] Manutenção concluída");
   }
 );
+
+// ── FUNÇÕES AUXILIARES (modularizado para facilitar testes) ──────────────
+
+async function arquivarFestasVencidas(db: Database, agora: number): Promise<void> {
+  const festasRef = db.ref("Festas");
+  
+  // ✅ OTIMIZAÇÃO 3: Query mais eficiente
+  // Considere criar um índice composto: { "status": true, "data_fim": true }
+  const festasSnap = await festasRef
+    .orderByChild("data_fim")
+    .endAt(agora)           // Pega apenas festas já vencidas
+    .limitToFirst(100)
+    .get();
+  
+  if (!festasSnap.exists()) {
+    console.log("[arquivarFestas] Nenhuma festa para arquivar");
+    return;
+  }
+  
+  const updates: Record<string, string> = {};
+  let count = 0;
+  
+  festasSnap.forEach((child) => {
+    const festa = child.val() as Record<string, unknown>;
+    const festaId = child.key as string;
+    
+    // ✅ OTIMIZAÇÃO 4: Só atualiza se status for "ativa"
+    if (festa?.status === "ativa") {
+      updates[`${festaId}/status`] = "arquivada";
+      updates[`${festaId}/arquivada_em`] = agora.toString();
+      count++;
+    }
+  });
+  
+  if (count > 0) {
+    await festasRef.update(updates);
+    console.log(`[arquivarFestas] ${count} festas arquivadas`);
+  } else {
+    console.log("[arquivarFestas] Todas as festas já estavam arquivadas");
+  }
+}
+
+async function limparLocksAntigos(db: Database, agora: number): Promise<void> {
+  const cutoff = agora - 24 * 60 * 60 * 1000;
+  const locksRef = db.ref("NotificationLocks/chat_msg");
+  
+  const locksSnap = await locksRef
+    .orderByChild("created_at")
+    .endAt(cutoff)
+    .limitToFirst(200)
+    .get();
+  
+  if (!locksSnap.exists()) {
+    console.log("[limparLocks] Nenhum lock antigo encontrado");
+    return;
+  }
+  
+  // ✅ OTIMIZAÇÃO 5: Usar array de keys para delete em batch
+  const keysParaRemover: string[] = [];
+  locksSnap.forEach((child) => {
+    keysParaRemover.push(child.key!);
+  });
+  
+  // Remove em batch (mais eficiente)
+  const updates: Record<string, null> = {};
+  keysParaRemover.forEach(key => {
+    updates[key] = null;
+  });
+  
+  await locksRef.update(updates);
+  console.log(`[limparLocks] ${keysParaRemover.length} locks removidos`);
+}
+
+async function limparContadoresAntigos(db: Database, agora: number): Promise<void> {
+  const sevenDaysAgo = new Date(agora - 7 * 24 * 60 * 60 * 1000);
+  const cutoffKey = `${sevenDaysAgo.getUTCFullYear()}-${String(sevenDaysAgo.getUTCMonth() + 1).padStart(2, "0")}-${String(sevenDaysAgo.getUTCDate()).padStart(2, "0")}`;
+  
+  // ✅ OTIMIZAÇÃO 6: Processar de forma incremental com cursor
+  // Armazena último usuário processado para continuar na próxima execução
+  const configRef = db.ref("_maintenance/lastProcessedUser");
+  const lastProcessed = (await configRef.get()).val() as string | null;
+  
+  let query = db.ref("NotificationsDailyCount").limitToFirst(50);
+  
+  if (lastProcessed) {
+    query = query.startAfter(lastProcessed);
+  }
+  
+  const countsSnap = await query.get();
+  
+  if (!countsSnap.exists()) {
+    // Reinicia do começo se chegou ao fim
+    await configRef.set(null);
+    console.log("[limparContadores] Ciclo completo, reiniciando cursor");
+    return;
+  }
+  
+  const updates: Record<string, null> = {};
+  let lastUid: string | null = null;
+  let totalRemovido = 0;
+  
+  countsSnap.forEach((userChild) => {
+    const uid = userChild.key as string;
+    lastUid = uid;
+    
+    userChild.forEach((dateChild) => {
+      const dateKey = dateChild.key as string;
+      if (dateKey < cutoffKey) {
+        updates[`NotificationsDailyCount/${uid}/${dateKey}`] = null;
+        totalRemovido++;
+      }
+    });
+  });
+  
+  if (Object.keys(updates).length > 0) {
+    await db.ref().update(updates);
+    console.log(`[limparContadores] ${totalRemovido} contadores removidos`);
+  }
+  
+  // Salva último usuário processado
+  if (lastUid) {
+    await configRef.set(lastUid);
+  }
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 //  3. BADGE DE CHATS NÃO LIDOS
