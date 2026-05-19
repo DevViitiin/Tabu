@@ -1,5 +1,3 @@
-
-
 import 'package:tabuapp/features/search/domain/entities/paginated_result.dart';
 import 'package:tabuapp/features/search/domain/entities/party_search.dart';
 import 'package:tabuapp/features/search/domain/entities/user_search.dart';
@@ -25,7 +23,8 @@ abstract class ISearchRepository {
     int page = 0,
     String? query,
     String? estadoSigla,
-    String? cidadeNome, required Set<String> blockedIds,
+    String? cidadeNome, 
+    required Set<String> blockedIds,
   });
 
   /// Busca usuários por proximidade geográfica.
@@ -46,7 +45,8 @@ abstract class ISearchRepository {
     required double latitude,
     required double longitude,
     required double radiusKm,
-    String? query, required Set<String> blockedIds,
+    String? query, 
+    required Set<String> blockedIds,
   });
 
   /// Busca festas com paginação e filtros opcionais.
@@ -90,4 +90,11 @@ abstract class ISearchRepository {
 
   /// Invalida todo o cache de festas.
   void invalidatePartiesCache();
+  
+  /// 🔥 NOVO: Invalida o cache de páginas com filtros.
+  /// 
+  /// Deve ser chamado ao aplicar novos filtros de localização
+  /// para garantir que os resultados sejam refrescados do Firebase
+  /// ao invés de usar páginas cacheadas com filtros antigos.
+  void invalidateFiltersCache();
 }

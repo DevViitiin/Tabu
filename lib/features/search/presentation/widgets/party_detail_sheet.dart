@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:tabuapp/core/theme/tabu_theme.dart';
 import 'package:tabuapp/features/search/domain/entities/party_search.dart';
 import 'package:tabuapp/models/party_model.dart';
+import 'package:tabuapp/screens/screens_home/home_screen/home/edit_party_screen.dart';
 import 'package:tabuapp/services/services_administrative/location_service.dart';
 import 'package:tabuapp/services/services_administrative/party_service.dart';
 import 'package:tabuapp/services/services_app/cached_avatar.dart';
@@ -12,64 +13,69 @@ import 'package:tabuapp/services/services_app/user_data_notifier.dart';
 
 /// Bottom sheet completo com detalhes de uma festa nos resultados de busca.
 ///
-/// Responsabilidade: Exibir todas as informações de uma festa, gerenciar
-/// presença (interessado / confirmado) e comentários em tempo real.
-///
-/// Não conhece BLoC — recebe [PartySearchEntity] e callbacks de ação.
+/// Idêntico ao sheet do feed em funcionalidades:
+///   • Presença (interessado / confirmado / nenhum) com toggle
+///   • Comentários com envio em tempo real
+///   • Botões EDITAR + EXCLUIR para criador e admins (com diálogo de confirmação)
+///   • Badge de distância quando coords disponíveis
 ///
 /// Uso:
 /// ```dart
-/// PartyDetailSheet.show(context, festa: entity, myUid: uid, ...);
+/// PartyDetailSheet.show(
+///   context,
+///   festa:      entity,
+///   myUid:      uid,
+///   isAdmin:    isAdmin,
+///   userData:   userData,
+///   homeCoords: coords,
+///   onRefresh:  () => bloc.add(const SearchRefreshRequested()),
+/// );
 /// ```
 class PartyDetailSheet extends StatefulWidget {
   final PartySearchEntity festa;
   final String myUid;
   final bool isAdmin;
+  final Map<String, dynamic> userData;
 
-  /// Coordenadas de referência para cálculo de distância (opcional).
+  /// Coordenadas de referência para badge de distância (opcional).
   final ({double latitude, double longitude})? homeCoords;
 
-  /// Chamado após qualquer ação que altere dados (presença, comentário, exclusão).
+  /// Chamado após ação que muda dados (presença, comentário, exclusão).
   final VoidCallback onRefresh;
-
-  /// Chamado ao pressionar "Editar". O chamador é responsável por abrir a tela
-  /// de edição com o modelo correto (ex: PartyModel) e chamar [onRefresh] se necessário.
-  /// Se null, o botão de editar não é exibido.
-  final VoidCallback? onEdit;
 
   const PartyDetailSheet({
     super.key,
     required this.festa,
     required this.myUid,
     required this.isAdmin,
+    required this.userData,
     required this.homeCoords,
     required this.onRefresh,
-    this.onEdit,
   });
 
-  // ── Factory estático ────────────────────────────────────────────────────
+  // ── Factory estático ──────────────────────────────────────────────────────
 
-  /// Abre o bottom sheet a partir de qualquer contexto.
   static Future<void> show(
     BuildContext context, {
     required PartySearchEntity festa,
     required String myUid,
     bool isAdmin = false,
+    required Map<String, dynamic> userData,
     ({double latitude, double longitude})? homeCoords,
     required VoidCallback onRefresh,
-    VoidCallback? onEdit,
   }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withOpacity(0.8),
       builder: (_) => PartyDetailSheet(
         festa: festa,
         myUid: myUid,
         isAdmin: isAdmin,
+        userData: userData,
         homeCoords: homeCoords,
         onRefresh: onRefresh,
-        onEdit: onEdit,
       ),
     );
   }
@@ -79,22 +85,28 @@ class PartyDetailSheet extends StatefulWidget {
 }
 
 class _PartyDetailSheetState extends State<PartyDetailSheet> {
-  // ── Estado de presença ──────────────────────────────────────────────────
+  // ── Presença ──────────────────────────────────────────────────────────────
   FestaPresenca _presenca = FestaPresenca.nenhuma;
   bool _loadingPres = false;
 
-  // ── Estado de comentários ────────────────────────────────────────────────
+  // ── Contadores locais (atualizados otimisticamente) ───────────────────────
+  late int _interessados;
+  late int _confirmados;
+
+  // ── Comentários ───────────────────────────────────────────────────────────
   List<Map<String, dynamic>> _comentarios = [];
   bool _loadingComs = true;
   final _comCtrl = TextEditingController();
   final _comFocus = FocusNode();
   bool _enviando = false;
 
-  // ── Lifecycle ────────────────────────────────────────────────────────────
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
   void initState() {
     super.initState();
+    _interessados = widget.festa.interessados;
+    _confirmados = widget.festa.confirmados;
     _carregarPresenca();
     _carregarComentarios();
   }
@@ -106,59 +118,71 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
     super.dispose();
   }
 
-  // ── Carregamento ─────────────────────────────────────────────────────────
+  // ── Carregamento ──────────────────────────────────────────────────────────
 
   Future<void> _carregarPresenca() async {
     if (widget.myUid.isEmpty) return;
-    final p = await PartyService.instance
-        .getPresenca(widget.festa.id, widget.myUid);
+    final p = await PartyService.instance.getPresenca(
+      widget.festa.id,
+      widget.myUid,
+    );
     if (mounted) setState(() => _presenca = p);
   }
 
   Future<void> _carregarComentarios() async {
     setState(() => _loadingComs = true);
     try {
-      final list =
-          await PartyService.instance.fetchComentarios(widget.festa.id);
-      if (mounted) {
-        setState(() {
-          _comentarios = list;
-          _loadingComs = false;
-        });
-      }
+      final list = await PartyService.instance.fetchComentarios(widget.festa.id);
+      if (mounted) setState(() { _comentarios = list; _loadingComs = false; });
     } catch (_) {
       if (mounted) setState(() => _loadingComs = false);
     }
   }
 
-  // ── Presença ─────────────────────────────────────────────────────────────
+  // ── Presença ──────────────────────────────────────────────────────────────
 
   Future<void> _togglePresenca(FestaPresenca nova) async {
     if (_loadingPres) return;
     setState(() => _loadingPres = true);
     HapticFeedback.selectionClick();
+
     try {
       if (nova == _presenca) {
-        await PartyService.instance
-            .togglePresenca(widget.festa.id, widget.myUid, _presenca);
+        // Clicou no mesmo botão → remove presença
+        final anterior = _presenca;
+        await PartyService.instance.togglePresenca(
+          widget.festa.id,
+          widget.myUid,
+          _presenca,
+        );
         if (mounted) {
           setState(() {
+            // Ajuste otimista dos contadores
+            if (anterior == FestaPresenca.interessado) _interessados--;
+            if (anterior == FestaPresenca.confirmado) _confirmados--;
             _presenca = FestaPresenca.nenhuma;
             _loadingPres = false;
           });
         }
       } else {
+        // Avança o estado até chegar em [nova]
         FestaPresenca atual = _presenca;
         while (atual != nova) {
-          atual = await PartyService.instance
-              .togglePresenca(widget.festa.id, widget.myUid, atual);
+          final anterior = atual;
+          atual = await PartyService.instance.togglePresenca(
+            widget.festa.id,
+            widget.myUid,
+            atual,
+          );
+          // Ajuste otimista dos contadores
+          if (anterior == FestaPresenca.nenhuma && atual == FestaPresenca.interessado) {
+            _interessados++;
+          } else if (anterior == FestaPresenca.interessado && atual == FestaPresenca.confirmado) {
+            _interessados--;
+            _confirmados++;
+          }
         }
-        if (mounted) {
-          setState(() {
-            _presenca = nova;
-            _loadingPres = false;
-          });
-        }
+        if (mounted) setState(() { _presenca = nova; _loadingPres = false; });
       }
       widget.onRefresh();
     } catch (_) {
@@ -166,7 +190,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
     }
   }
 
-  // ── Comentário ───────────────────────────────────────────────────────────
+  // ── Comentário ────────────────────────────────────────────────────────────
 
   Future<void> _enviarComentario() async {
     final texto = _comCtrl.text.trim();
@@ -194,9 +218,115 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
     }
   }
 
-  // ── Helpers ──────────────────────────────────────────────────────────────
+  // ── Excluir com confirmação ───────────────────────────────────────────────
 
-  /// Rótulo de distância formatado ou null se não disponível.
+  Future<void> _confirmarExclusao() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: TabuColors.bgAlt,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+        title: const Text(
+          'EXCLUIR FESTA',
+          style: TextStyle(
+            fontFamily: TabuTypography.displayFont,
+            fontSize: 16,
+            letterSpacing: 2,
+            color: TabuColors.branco,
+          ),
+        ),
+        content: Text(
+          'Tem certeza que deseja excluir "${widget.festa.nome}"? Esta ação não pode ser desfeita.',
+          style: const TextStyle(
+            fontFamily: TabuTypography.bodyFont,
+            fontSize: 13,
+            color: TabuColors.dim,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text(
+              'CANCELAR',
+              style: TextStyle(
+                fontFamily: TabuTypography.bodyFont,
+                fontSize: 10,
+                letterSpacing: 2,
+                color: TabuColors.subtle,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'EXCLUIR',
+              style: TextStyle(
+                fontFamily: TabuTypography.bodyFont,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 2,
+                color: Color(0xFFE85D5D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+    if (!mounted) return;
+
+    Navigator.pop(context); // fecha o sheet
+    await PartyService.instance.deleteFesta(widget.festa.id);
+    widget.onRefresh();
+  }
+
+  // ── Editar ────────────────────────────────────────────────────────────────
+
+  Future<void> _abrirEditar() async {
+    // Converte PartySearchEntity → PartyModel para a tela de edição
+    final model = PartyModel(
+      id: widget.festa.id,
+      creatorId: widget.festa.creatorId,
+      creatorName: widget.festa.creatorName,
+      nome: widget.festa.nome,
+      descricao: widget.festa.descricao ?? '',
+      local: widget.festa.local,
+      bairro: widget.festa.bairro,
+      city: widget.festa.cidade,
+      state: widget.festa.estado,
+      latitude: widget.festa.latitude,
+      longitude: widget.festa.longitude,
+      dataInicio: widget.festa.dataInicio,
+      dataFim: widget.festa.dataFim,
+      bannerUrl: widget.festa.bannerUrl,
+      interessados: _interessados,
+      confirmados: _confirmados,
+      commentCount: widget.festa.commentCount,
+      createdAt: widget.festa.dataInicio, // fallback — EditPartyScreen não usa createdAt
+    );
+
+    Navigator.pop(context); // fecha o sheet antes de navegar
+
+    final ok = await Navigator.push<bool>(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (_, animation, __) =>
+            EditPartyScreen(festa: model, userData: widget.userData),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: child,
+        ),
+        transitionDuration: const Duration(milliseconds: 250),
+      ),
+    );
+
+    if (ok == true) widget.onRefresh();
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
   String? get _distLabel {
     if (widget.homeCoords == null || !widget.festa.canShowDistance) return null;
     final km = LocationService.distanceKm(
@@ -209,26 +339,22 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
   }
 
   String _fd(DateTime dt) {
-    const m = [
-      'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
-      'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'
-    ];
+    const m = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
     return '${dt.day.toString().padLeft(2, '0')} ${m[dt.month - 1]} · ${dt.year}';
   }
 
   String _fh(DateTime dt) =>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
-  // ── Build ────────────────────────────────────────────────────────────────
+  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final festa = widget.festa;
     final temBanner = festa.hasBanner;
-    final podeGerenciar = (festa.creatorId == widget.myUid || widget.isAdmin)
-        && widget.onEdit != null;
+    // Pode gerenciar se for criador OU admin — independente de callback externo
+    final podeGerenciar = festa.creatorId == widget.myUid || widget.isAdmin;
     final dist = _distLabel;
-    // descricao é nullable na entity — normaliza para String vazia
     final descricao = festa.descricao ?? '';
 
     return DraggableScrollableSheet(
@@ -244,7 +370,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
         ),
         child: Column(
           children: [
-            // Handle de arraste
+            // Handle
             Container(
               width: 36,
               height: 3,
@@ -255,7 +381,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
               ),
             ),
 
-            // ── Conteúdo scrollável ────────────────────────────────────
+            // ── Conteúdo scrollável ───────────────────────────────────────
             Expanded(
               child: ListView(
                 controller: ctrl,
@@ -277,7 +403,8 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Data
+
+                        // ── Data ───────────────────────────────────────────
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
@@ -295,7 +422,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         ),
                         const SizedBox(height: 10),
 
-                        // Nome
+                        // ── Nome ───────────────────────────────────────────
                         Text(
                           festa.nome.toUpperCase(),
                           style: const TextStyle(
@@ -307,7 +434,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         ),
                         const SizedBox(height: 10),
 
-                        // Local + distância
+                        // ── Local + distância ──────────────────────────────
                         Row(
                           children: [
                             Icon(
@@ -376,7 +503,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         ),
                         const SizedBox(height: 6),
 
-                        // Horário
+                        // ── Horário ────────────────────────────────────────
                         Row(
                           children: [
                             const Icon(Icons.schedule_outlined,
@@ -394,20 +521,19 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         ),
                         const SizedBox(height: 20),
 
-                        // Botões de presença
+                        // ── Botões de presença ─────────────────────────────
                         Row(
                           children: [
                             Expanded(
                               child: _PresenceButton(
                                 icon: Icons.star_rounded,
                                 label: 'INTERESSADO',
-                                count: festa.interessados,
-                                ativo:
-                                    _presenca == FestaPresenca.interessado,
+                                count: _interessados,
+                                ativo: _presenca == FestaPresenca.interessado,
                                 loading: _loadingPres,
                                 color: TabuColors.rosaClaro,
-                                onTap: () => _togglePresenca(
-                                    FestaPresenca.interessado),
+                                onTap: () =>
+                                    _togglePresenca(FestaPresenca.interessado),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -415,13 +541,12 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                               child: _PresenceButton(
                                 icon: Icons.check_circle_rounded,
                                 label: 'VOU!',
-                                count: festa.confirmados,
-                                ativo:
-                                    _presenca == FestaPresenca.confirmado,
+                                count: _confirmados,
+                                ativo: _presenca == FestaPresenca.confirmado,
                                 loading: _loadingPres,
                                 color: const Color(0xFF4ECDC4),
-                                onTap: () => _togglePresenca(
-                                    FestaPresenca.confirmado),
+                                onTap: () =>
+                                    _togglePresenca(FestaPresenca.confirmado),
                               ),
                             ),
                           ],
@@ -430,7 +555,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         Container(height: 0.5, color: TabuColors.border),
                         const SizedBox(height: 16),
 
-                        // Descrição
+                        // ── Descrição ──────────────────────────────────────
                         if (descricao.isNotEmpty) ...[
                           const Text(
                             'SOBRE A NOITE',
@@ -457,7 +582,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                           const SizedBox(height: 16),
                         ],
 
-                        // Criador
+                        // ── Criador ────────────────────────────────────────
                         Row(
                           children: [
                             CachedAvatar(
@@ -491,20 +616,43 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                                 ),
                               ],
                             ),
+                            // Badge ADMIN
+                            if (widget.isAdmin && festa.creatorId != widget.myUid) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: TabuColors.rosaPrincipal.withOpacity(0.12),
+                                  border: Border.all(
+                                    color: TabuColors.rosaPrincipal.withOpacity(0.4),
+                                    width: 0.7,
+                                  ),
+                                ),
+                                child: const Text(
+                                  'ADMIN',
+                                  style: TextStyle(
+                                    fontFamily: TabuTypography.bodyFont,
+                                    fontSize: 7,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 2,
+                                    color: TabuColors.rosaPrincipal,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
 
-                        // Controles de admin
+                        // ── Botões EDITAR / EXCLUIR ────────────────────────
                         if (podeGerenciar) ...[
                           const SizedBox(height: 16),
                           Row(
                             children: [
+                              // EDITAR
                               Expanded(
                                 child: GestureDetector(
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    widget.onEdit!();
-                                  },
+                                  onTap: _abrirEditar,
                                   child: Container(
                                     height: 44,
                                     decoration: BoxDecoration(
@@ -526,8 +674,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                                         Text(
                                           'EDITAR',
                                           style: TextStyle(
-                                            fontFamily:
-                                                TabuTypography.bodyFont,
+                                            fontFamily: TabuTypography.bodyFont,
                                             fontSize: 10,
                                             fontWeight: FontWeight.w700,
                                             letterSpacing: 2.5,
@@ -540,14 +687,10 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                                 ),
                               ),
                               const SizedBox(width: 10),
+                              // EXCLUIR
                               Expanded(
                                 child: GestureDetector(
-                                  onTap: () async {
-                                    Navigator.pop(context);
-                                    await PartyService.instance
-                                        .deleteFesta(festa.id);
-                                    widget.onRefresh();
-                                  },
+                                  onTap: _confirmarExclusao,
                                   child: Container(
                                     height: 44,
                                     decoration: BoxDecoration(
@@ -563,14 +706,12 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                                           MainAxisAlignment.center,
                                       children: const [
                                         Icon(Icons.delete_outline_rounded,
-                                            color: Color(0xFFE85D5D),
-                                            size: 14),
+                                            color: Color(0xFFE85D5D), size: 14),
                                         SizedBox(width: 7),
                                         Text(
                                           'EXCLUIR',
                                           style: TextStyle(
-                                            fontFamily:
-                                                TabuTypography.bodyFont,
+                                            fontFamily: TabuTypography.bodyFont,
                                             fontSize: 10,
                                             fontWeight: FontWeight.w700,
                                             letterSpacing: 2.5,
@@ -590,7 +731,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                         Container(height: 0.5, color: TabuColors.border),
                         const SizedBox(height: 16),
 
-                        // Seção de comentários
+                        // ── Comentários ────────────────────────────────────
                         const Text(
                           'COMENTÁRIOS',
                           style: TextStyle(
@@ -627,8 +768,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                             ),
                           )
                         else
-                          ..._comentarios
-                              .map((com) => _CommentTile(data: com)),
+                          ..._comentarios.map((c) => _CommentTile(data: c)),
 
                         const SizedBox(height: 80),
                       ],
@@ -638,7 +778,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
               ),
             ),
 
-            // ── Barra de comentário (fixada no fundo) ──────────────────
+            // ── Barra de envio de comentário (fixada no fundo) ────────────
             Container(
               decoration: const BoxDecoration(
                 color: TabuColors.bgAlt,
@@ -666,8 +806,8 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
                     child: Container(
                       decoration: BoxDecoration(
                         color: TabuColors.bgCard,
-                        border: Border.all(
-                            color: TabuColors.border, width: 0.8),
+                        border:
+                            Border.all(color: TabuColors.border, width: 0.8),
                       ),
                       child: TextField(
                         controller: _comCtrl,
@@ -726,7 +866,7 @@ class _PartyDetailSheetState extends State<PartyDetailSheet> {
   }
 }
 
-// ── Widgets internos ─────────────────────────────────────────────────────────
+// ── Widgets privados ──────────────────────────────────────────────────────────
 
 /// Botão de presença (interessado / confirmado).
 class _PresenceButton extends StatelessWidget {
@@ -752,13 +892,14 @@ class _PresenceButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: loading ? null : onTap,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
         height: 52,
         decoration: BoxDecoration(
           color: ativo ? color.withOpacity(0.15) : TabuColors.bgCard,
           border: Border.all(
-            color: ativo ? color : TabuColors.border,
-            width: ativo ? 1 : 0.8,
+            color: ativo ? color.withOpacity(0.7) : TabuColors.border,
+            width: ativo ? 1.2 : 0.8,
           ),
         ),
         child: loading
@@ -773,7 +914,7 @@ class _PresenceButton extends StatelessWidget {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, color: color, size: 16),
+                  Icon(icon, color: ativo ? color : TabuColors.subtle, size: 16),
                   const SizedBox(width: 6),
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -807,52 +948,76 @@ class _PresenceButton extends StatelessWidget {
   }
 }
 
-/// Tile de um comentário.
+/// Tile de um comentário — alinhado com o schema do Firebase:
+/// { user_id, user_name, user_avatar, texto, created_at }
 class _CommentTile extends StatelessWidget {
   final Map<String, dynamic> data;
 
   const _CommentTile({required this.data});
 
+  String _formatTime(int? ms) {
+    if (ms == null) return '';
+    final diff = DateTime.now()
+        .difference(DateTime.fromMillisecondsSinceEpoch(ms));
+    if (diff.inMinutes < 60) return '${diff.inMinutes}min';
+    if (diff.inHours < 24) return '${diff.inHours}h';
+    return '${diff.inDays}d';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final name = data['userName'] as String? ?? 'Usuário';
-    final avatar = data['userAvatar'] as String?;
+    // Suporta tanto 'user_name' (Firebase) quanto 'userName' (legado)
+    final uid = data['user_id'] as String? ?? data['uid'] as String? ?? '';
+    final name = data['user_name'] as String?
+        ?? data['userName'] as String?
+        ?? 'Usuário';
     final texto = data['texto'] as String? ?? '';
+    final ts = data['created_at'] as int?;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CachedAvatar(
-            uid: data['uid'] as String? ?? '',
-            name: name,
-            size: 26,
-            radius: 6,
-          ),
+          CachedAvatar(uid: uid, name: name, size: 30, radius: 8),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  name.toUpperCase(),
-                  style: const TextStyle(
-                    fontFamily: TabuTypography.bodyFont,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.5,
-                    color: TabuColors.subtle,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      name.toUpperCase(),
+                      style: const TextStyle(
+                        fontFamily: TabuTypography.bodyFont,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.5,
+                        color: TabuColors.branco,
+                      ),
+                    ),
+                    if (ts != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        _formatTime(ts),
+                        style: const TextStyle(
+                          fontFamily: TabuTypography.bodyFont,
+                          fontSize: 9,
+                          color: TabuColors.subtle,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   texto,
                   style: const TextStyle(
                     fontFamily: TabuTypography.bodyFont,
                     fontSize: 13,
                     color: TabuColors.dim,
-                    height: 1.5,
+                    height: 1.4,
                   ),
                 ),
               ],

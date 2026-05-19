@@ -312,44 +312,13 @@ class _HomeScreenAdministrativeState extends State<HomeScreenAdministrative> {
 
           // FABs com animação e ícones diferentes
           Positioned(
-            bottom: 24,
+            bottom: 80,
             right: 20,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // GALERIA - ÍCONE GRID
-                GestureDetector(
-                  onTap: () {},
-                  child: Hero(
-                    tag: 'fab_gallery',
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            TabuColors.rosaDeep,
-                            TabuColors.rosaPrincipal
-                          ],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: TabuColors.glow.withOpacity(0.4),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                        borderRadius: BorderRadius.circular(28),
-                      ),
-                      child: const Icon(
-                        Icons.grid_view_rounded,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
+               
+                const SizedBox(height: 5),
                 // FESTA - ÍCONE FOGO COM GRADIENTE
                 GestureDetector(
                   onTap: _criarFesta,
@@ -372,7 +341,7 @@ class _HomeScreenAdministrativeState extends State<HomeScreenAdministrative> {
                         borderRadius: BorderRadius.circular(28),
                       ),
                       child: const Icon(
-                        Icons.local_fire_department_rounded,
+                        Icons.add,
                         color: Colors.white,
                         size: 24,
                       ),

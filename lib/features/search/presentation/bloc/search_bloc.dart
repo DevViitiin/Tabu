@@ -131,17 +131,28 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     await _performSearch(emit);
   }
 
+  /// 🔥 CORREÇÃO: Removido clearLocation: true para permitir que filtros de 
+  /// localização (estado/cidade/bairro) sejam aplicados corretamente.
+  /// 
+  /// Antes, clearLocation limpava latitude/longitude, causando confusão
+  /// no getter isProximityActive que verifica se locationMode == proximity
+  /// E latitude/longitude != null.
   Future<void> _onLocationFilterApplied(
     SearchLocationFilterApplied event,
     Emitter<SearchState> emit,
   ) async {
+    // Invalida cache de páginas para garantir dados frescos com novos filtros
+    _repository.invalidateFiltersCache();
+    
     emit(state.copyWith(
       filters: state.filters.copyWith(
         locationMode: LocationMode.filter,
         estadoSigla: event.estadoSigla,
         cidadeNome: event.cidadeNome,
         bairro: event.bairro,
-        clearLocation: true,
+        // 🔥 clearLocation: true REMOVIDO
+        // Não precisamos limpar latitude/longitude aqui.
+        // LocationMode.filter já indica que usaremos filtros ao invés de GPS.
       ),
       pagination: state.pagination.reset(),
       clearError: true,

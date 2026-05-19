@@ -1,10 +1,4 @@
 // lib/features/search/data/datasources/search_remote_datasource.dart
-//
-// Alterações em relação à versão anterior:
-//  • fetchUsers, fetchUsersByProximity: recebem e aplicam blockedIds
-//  • _fetchAllUsersFromFirebase: filtra uid == myUid e blockedIds antes de montar lista
-//  • Cache keys incluem blockedIds.length para invalidação automática quando lista muda
-//  • invalidateUserCache: cobre prefixos 'users_all_', 'users_page_', 'users_prox_'
 
 import 'dart:math';
 import 'package:firebase_database/firebase_database.dart';
@@ -88,8 +82,6 @@ class SearchRemoteDataSource {
     return result;
   }
 
-  /// Busca todos os usuários do Firebase, excluindo o próprio usuário e
-  /// todos os IDs em [blockedIds] (bloqueados em ambas as direções).
   Future<List<UserSearchModel>> _fetchAllUsersFromFirebase(
     String myUid,
     Set<String> followingIds,
@@ -110,10 +102,7 @@ class SearchRemoteDataSource {
 
       final uid = entry.key as String;
 
-      // Exclui o próprio usuário
       if (uid == myUid) continue;
-
-      // Exclui usuários bloqueados (ambas as direções já resolvidas pelo BlockProvider)
       if (blockedIds.contains(uid)) continue;
 
       final data = Map<String, dynamic>.from(entry.value as Map);
@@ -123,7 +112,6 @@ class SearchRemoteDataSource {
       list.add(UserSearchModel.fromFirebase(uid, data));
     }
 
-    // Ordena: seguindo primeiro, depois alfabético
     list.sort((a, b) {
       final aFollow = followingIds.contains(a.uid) ? 0 : 1;
       final bFollow = followingIds.contains(b.uid) ? 0 : 1;
@@ -444,6 +432,17 @@ class SearchRemoteDataSource {
   }
 
   void invalidatePartiesCache() => _cache.removeByPrefix('parties_');
+
+  /// Invalida apenas os caches de páginas e proximidade, preservando o cache
+  /// base ('users_all_*' e 'parties_all') para evitar fetch desnecessário ao Firebase.
+  ///
+  /// Chamado pelo BLoC antes de aplicar novos filtros de localização.
+  void invalidateFiltersCache() {
+    _cache.removeByPrefix('users_page_');
+    _cache.removeByPrefix('users_prox_');
+    _cache.removeByPrefix('parties_page_');
+    _cache.removeByPrefix('parties_prox_');
+  }
 
   // ══════════════════════════════════════════════════════════════════════════
   //  UTILITÁRIOS

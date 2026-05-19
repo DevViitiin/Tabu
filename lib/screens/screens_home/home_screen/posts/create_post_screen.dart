@@ -1,4 +1,12 @@
 // lib/screens/screens_home/home_screen/posts/create_post_screen.dart
+//
+// ALTERAÇÕES vs original:
+//   • Removido: import 'package:firebase_storage/firebase_storage.dart'
+//   • Adicionado: import cloudinary_service.dart
+//   • Método _publicar: uploads de foto, vídeo e thumbnail reescritos
+//     para CloudinaryService (igual ao padrão de create_gallery_screen
+//     e create_story_screen).
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,12 +14,12 @@ import 'dart:ui' as ui;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tabuapp/screens/screens_home/home_screen/posts/cloudinary_service.dart';
 import 'package:tabuapp/services/services_app/videos_trim_service.dart';
 import 'package:video_compress/video_compress.dart';
 import 'package:video_player/video_player.dart';
@@ -29,10 +37,9 @@ class CreatePostScreen extends StatefulWidget {
   State<CreatePostScreen> createState() => _CriarPostScreenState();
 }
 
-// enum com novo step marcandoVideo
 enum _PublishStep {
   idle,
-  processandoVideo, // ← NOVO
+  processandoVideo,
   aplicandoMarca,
   comprimindoVideo,
   marcandoVideo,
@@ -46,38 +53,38 @@ enum _PublishStep {
 class _CriarPostScreenState extends State<CreatePostScreen>
     with SingleTickerProviderStateMixin {
   final _tituloCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
+  final _descCtrl   = TextEditingController();
   final _tituloFocus = FocusNode();
-  final _descFocus = FocusNode();
-  final _picker = ImagePicker();
+  final _descFocus   = FocusNode();
+  final _picker      = ImagePicker();
 
   late TabController _tabController;
 
-  File? _foto;
+  File?   _foto;
   String? _emojiSelecionado;
 
   double _videoProcessProgress = 0.0;
-  String _videoProcessStep = '';
+  String _videoProcessStep     = '';
 
-  int _videoSessionId = 0;
-  File? _video;
-  File? _videoComprimido;
+  int    _videoSessionId = 0;
+  File?  _video;
+  File?  _videoComprimido;
   Uint8List? _thumbBytes;
-  File? _thumbFile;
+  File?      _thumbFile;
   VideoPlayerController? _videoCtrl;
   Duration? _videoDuration;
-  bool _videoPlaying = false;
+  bool _videoPlaying    = false;
   bool _capaPersonalizada = false;
 
   String? _videoTamanhoOriginal;
   String? _videoTamanhoComprimido;
 
   _Visibilidade _visibilidade = _Visibilidade.publico;
-  _PublishStep _publishStep = _PublishStep.idle;
-  double _uploadProgress = 0.0;
+  _PublishStep  _publishStep  = _PublishStep.idle;
+  double _uploadProgress  = 0.0;
   double _compressProgress = 0.0;
 
-  static const int _maxVideoSeconds = 30;
+  static const int _maxVideoSeconds = 10;
 
   bool get _publicando =>
       _publishStep != _PublishStep.idle &&
@@ -85,62 +92,10 @@ class _CriarPostScreenState extends State<CreatePostScreen>
       _publishStep != _PublishStep.erro;
 
   static const _emojiGroups = {
-    'FESTA': [
-      '🔥',
-      '🎉',
-      '🥂',
-      '🍾',
-      '💃',
-      '🕺',
-      '🎶',
-      '🎵',
-      '🎊',
-      '✨',
-      '🪩',
-      '🎸'
-    ],
-    'VIBE': [
-      '😈',
-      '🤩',
-      '😍',
-      '🥵',
-      '💋',
-      '👑',
-      '💎',
-      '🖤',
-      '❤️',
-      '💜',
-      '🩷',
-      '⚡'
-    ],
-    'BAR': [
-      '🍸',
-      '🍹',
-      '🥃',
-      '🍺',
-      '🍻',
-      '🧉',
-      '🥤',
-      '🫗',
-      '🍷',
-      '🍾',
-      '🫧',
-      '🧊'
-    ],
-    'NOITE': [
-      '🌙',
-      '🌃',
-      '🌆',
-      '⭐',
-      '🌟',
-      '💫',
-      '🌠',
-      '🎆',
-      '🎇',
-      '🪐',
-      '🌌',
-      '🌛'
-    ],
+    'FESTA': ['🔥','🎉','🥂','🍾','💃','🕺','🎶','🎵','🎊','✨','🪩','🎸'],
+    'VIBE':  ['😈','🤩','😍','🥵','💋','👑','💎','🖤','❤️','💜','🩷','⚡'],
+    'BAR':   ['🍸','🍹','🥃','🍺','🍻','🧉','🥤','🫗','🍷','🍾','🫧','🧊'],
+    'NOITE': ['🌙','🌃','🌆','⭐','🌟','💫','🌠','🎆','🎇','🪐','🌌','🌛'],
   };
 
   @override
@@ -180,16 +135,11 @@ class _CriarPostScreenState extends State<CreatePostScreen>
 
   String get _tipoAtual {
     switch (_tabController.index) {
-      case 0:
-        return 'foto';
-      case 1:
-        return 'texto';
-      case 2:
-        return 'emoji';
-      case 3:
-        return 'video';
-      default:
-        return 'texto';
+      case 0: return 'foto';
+      case 1: return 'texto';
+      case 2: return 'emoji';
+      case 3: return 'video';
+      default: return 'texto';
     }
   }
 
@@ -209,7 +159,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   Future<void> _pickVideo(ImageSource src) async {
     Navigator.pop(context);
     final p = await _picker.pickVideo(
-        source: src, maxDuration: const Duration(seconds: _maxVideoSeconds));
+        source: src,
+        maxDuration: const Duration(seconds: _maxVideoSeconds));
     if (p == null) return;
     await _carregarVideo(File(p.path));
   }
@@ -219,34 +170,30 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     final int mySession = ++_videoSessionId;
 
     setState(() {
-      _video = null;
-      _thumbBytes = null;
-      _thumbFile = null;
+      _video               = null;
+      _thumbBytes          = null;
+      _thumbFile           = null;
       _videoTamanhoOriginal = null;
-      _videoPlaying = false;
-      _videoCtrl = null;
-      _publishStep = _PublishStep.processandoVideo;
+      _videoPlaying        = false;
+      _videoCtrl           = null;
+      _publishStep         = _PublishStep.processandoVideo;
       _videoProcessProgress = 0.0;
-      _videoProcessStep = 'Preparando vídeo...';
+      _videoProcessStep    = 'Preparando vídeo...';
     });
 
     File videoProcessado;
     try {
-      // Simula progresso enquanto processa
       _atualizarProgressoProcessamento(mySession, 0.1, 'Analisando vídeo...');
       await Future.delayed(const Duration(milliseconds: 300));
 
       _atualizarProgressoProcessamento(mySession, 0.3, 'Cortando vídeo...');
-
       videoProcessado = await VideoTrimService.trimAndCompress(
         file: file,
         maxSeconds: _maxVideoSeconds,
       );
 
       if (!mounted || _videoSessionId != mySession) {
-        try {
-          videoProcessado.deleteSync();
-        } catch (_) {}
+        try { videoProcessado.deleteSync(); } catch (_) {}
         return;
       }
 
@@ -255,12 +202,10 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     } catch (e) {
       debugPrint('[Carregar] $e');
       if (!mounted || _videoSessionId != mySession) return;
-
       setState(() {
-        _publishStep = _PublishStep.erro;
+        _publishStep      = _PublishStep.erro;
         _videoProcessStep = 'Erro ao processar. Usando original.';
       });
-
       await Future.delayed(const Duration(milliseconds: 500));
       videoProcessado = file;
     }
@@ -281,12 +226,12 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     }
 
     setState(() {
-      _video = videoProcessado;
-      _videoCtrl = playerCtrl;
-      _videoDuration = playerCtrl.value.duration;
+      _video               = videoProcessado;
+      _videoCtrl           = playerCtrl;
+      _videoDuration       = playerCtrl.value.duration;
       _videoTamanhoOriginal =
           '${(videoProcessado.lengthSync() / (1024 * 1024)).toStringAsFixed(1)} MB';
-      _publishStep = _PublishStep.idle;
+      _publishStep          = _PublishStep.idle;
       _videoProcessProgress = 1.0;
     });
 
@@ -298,48 +243,12 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     if (!mounted || _videoSessionId != session) return;
     setState(() {
       _videoProcessProgress = progress;
-      _videoProcessStep = step;
+      _videoProcessStep     = step;
     });
   }
 
-// Nova função que corta em background SEM bloquear UI
-  Future<void> _cortarVideoBackground(File original, int session) async {
-    try {
-      final trimmed = await VideoTrimService.trim(
-        file: original,
-        maxSeconds: _maxVideoSeconds,
-      );
-
-      if (!mounted || _videoSessionId != session) {
-        try {
-          trimmed.deleteSync();
-        } catch (_) {}
-        return;
-      }
-
-      // Atualiza referência do arquivo
-      setState(() {
-        _video = trimmed;
-        _videoTamanhoOriginal = VideoCompressService.fileSizeMB(trimmed);
-      });
-
-      // Limpa original
-      if (trimmed.path != original.path) {
-        try {
-          original.deleteSync();
-        } catch (_) {}
-      }
-
-      _snack('Vídeo ajustado com sucesso! ✂️', success: true);
-    } catch (e) {
-      debugPrint('[VideoTrim] $e');
-      // Não mostra erro crítico - vídeo original já está visível e funcionando
-      _snack('Aviso: vídeo não foi cortado, mas você pode continuar editando',
-          success: false);
-    }
-  }
-
-  Future<void> _comprimirVideoBackground(File original, int mySession) async {
+  Future<void> _comprimirVideoBackground(
+      File original, int mySession) async {
     final comprimido = await VideoCompressService.instance.compress(
       original,
       quality: VideoQuality.MediumQuality,
@@ -351,7 +260,7 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     );
     if (!mounted || _videoSessionId != mySession) return;
     setState(() {
-      _videoComprimido = comprimido;
+      _videoComprimido       = comprimido;
       _videoTamanhoComprimido = comprimido != null
           ? VideoCompressService.fileSizeMB(comprimido)
           : null;
@@ -362,12 +271,13 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   Future<void> _gerarThumbnailPrimeiroFrame(
       File videoFile, int mySession) async {
     try {
-      final tmp = await getTemporaryDirectory();
+      final tmp       = await getTemporaryDirectory();
       final thumbPath =
           '${tmp.path}/thumb_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final cmd = '-y -i "${videoFile.path}" -vframes 1 -q:v 2 "$thumbPath"';
+      final cmd =
+          '-y -i "${videoFile.path}" -vframes 1 -q:v 2 "$thumbPath"';
       final session = await FFmpegKit.execute(cmd);
-      final rc = await session.getReturnCode();
+      final rc      = await session.getReturnCode();
       if (!ReturnCode.isSuccess(rc)) return;
 
       final thumbFile = File(thumbPath);
@@ -385,14 +295,11 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   }
 
   Future<void> _aplicarThumbBytes(Uint8List bytes, {int? mySession}) async {
-    final tmp = await getTemporaryDirectory();
+    final tmp  = await getTemporaryDirectory();
     final path =
         '${tmp.path}/thumb_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final file = await File(path).writeAsBytes(bytes);
-    if (!mounted) {
-      file.deleteSync();
-      return;
-    }
+    if (!mounted) { file.deleteSync(); return; }
     if (mySession != null && _videoSessionId != mySession) {
       file.deleteSync();
       return;
@@ -400,7 +307,7 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     final old = _thumbFile;
     setState(() {
       _thumbBytes = bytes;
-      _thumbFile = file;
+      _thumbFile  = file;
     });
     if (old != null && old.path != file.path) old.deleteSync(recursive: false);
   }
@@ -423,12 +330,12 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     _thumbFile?.deleteSync(recursive: false);
     _videoSessionId++;
     setState(() {
-      _video = null;
-      _thumbBytes = null;
-      _thumbFile = null;
-      _videoCtrl = null;
-      _videoDuration = null;
-      _videoPlaying = false;
+      _video               = null;
+      _thumbBytes          = null;
+      _thumbFile           = null;
+      _videoCtrl           = null;
+      _videoDuration       = null;
+      _videoPlaying        = false;
       _videoTamanhoOriginal = null;
     });
   }
@@ -437,9 +344,7 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   void _abrirSeletorCapa() {
     if (_video == null ||
         _videoCtrl == null ||
-        !_videoCtrl!.value.isInitialized) {
-      return;
-    }
+        !_videoCtrl!.value.isInitialized) return;
     _videoCtrl!.pause();
     HapticFeedback.selectionClick();
 
@@ -527,7 +432,7 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                 color: TabuColors.branco)),
         const SizedBox(height: 4),
         Text(
-            'máximo $_maxVideoSeconds segundos • vídeo comprimido automaticamente',
+            'máximo $_maxVideoSeconds segundos • comprimido automaticamente',
             style: const TextStyle(
                 fontFamily: TabuTypography.bodyFont,
                 fontSize: 9,
@@ -568,9 +473,12 @@ class _CriarPostScreenState extends State<CreatePostScreen>
       height: 3,
       margin: const EdgeInsets.only(top: 12, bottom: 20),
       decoration: BoxDecoration(
-          color: TabuColors.border, borderRadius: BorderRadius.circular(2)));
+          color: TabuColors.border,
+          borderRadius: BorderRadius.circular(2)));
 
-  // ── PUBLICAR ──────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+  //  PUBLICAR — Firebase Storage → Cloudinary
+  // ══════════════════════════════════════════════════════════════════════════
   Future<void> _publicar() async {
     if (!_podePublicar) return;
     FocusScope.of(context).unfocus();
@@ -585,72 +493,67 @@ class _CriarPostScreenState extends State<CreatePostScreen>
       return;
     }
 
-    final userName =
+    final userName   =
         (widget.userData['name'] as String? ?? 'Anônimo').toUpperCase();
     final userAvatar = widget.userData['avatar'] as String?;
 
     setState(() {
-      _publishStep = _PublishStep.uploadingMedia;
+      _publishStep    = _PublishStep.uploadingMedia;
       _uploadProgress = 0.0;
     });
 
     try {
       String? mediaUrl;
       String? thumbUrl;
-      int? videoDurationSec;
+      int?    videoDurationSec;
 
       // ── FOTO ──────────────────────────────────────────────────────────────
       if (_tipoAtual == 'foto' && _foto != null) {
         setState(() => _publishStep = _PublishStep.aplicandoMarca);
 
-        final originalBytes = await _foto!.readAsBytes();
+        final originalBytes    = await _foto!.readAsBytes();
         final watermarkedBytes = await WatermarkService.apply(
           imageBytes: originalBytes,
           userName: userName,
         );
 
-        final tmp = await getTemporaryDirectory();
-        final wPath =
-            '${tmp.path}/wm_${DateTime.now().millisecondsSinceEpoch}.png';
-        final wFile = await File(wPath).writeAsBytes(watermarkedBytes);
-
         setState(() {
-          _publishStep = _PublishStep.uploadingMedia;
+          _publishStep    = _PublishStep.uploadingMedia;
           _uploadProgress = 0.0;
         });
 
-        final ref = FirebaseStorage.instance
-            .ref('posts/$uid/${DateTime.now().millisecondsSinceEpoch}.jpg');
-        final task =
-            ref.putFile(wFile, SettableMetadata(contentType: 'image/jpeg'));
-        task.snapshotEvents.listen((s) {
-          if (mounted) {
-            setState(() => _uploadProgress =
-                s.bytesTransferred / (s.totalBytes == 0 ? 1 : s.totalBytes));
-          }
-        });
-        await task;
-        mediaUrl = await ref.getDownloadURL();
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        mediaUrl = await CloudinaryService.instance.uploadBytes(
+          bytes: watermarkedBytes,
+          filename: 'wm_post_$ts.jpg',
+          resourceType: CloudinaryResourceType.image,
+          folder: 'posts/$uid',
+          publicId: '$ts',
+          onProgress: (p) {
+            if (mounted) setState(() => _uploadProgress = p);
+          },
+        );
 
-        wFile.deleteSync(recursive: false);
+        if (mediaUrl == null) throw Exception('Upload da foto falhou.');
 
         // ── VÍDEO ─────────────────────────────────────────────────────────────
       } else if (_tipoAtual == 'video' && _video != null) {
         videoDurationSec = _videoDuration?.inSeconds;
         final int sessionAtUpload = _videoSessionId;
 
+        // Snapshot dos bytes da thumbnail antes de qualquer await longo
         final Uint8List? thumbBytesSnapshot =
             _thumbFile != null && await _thumbFile!.exists()
                 ? await _thumbFile!.readAsBytes()
                 : _thumbBytes;
 
-        // Vídeo já processado — só aplica watermark
         final videoSize = _videoCtrl?.value.size;
-        final vw = videoSize?.width.toInt() ?? 1280;
+        final vw = videoSize?.width.toInt()  ?? 1280;
         final vh = videoSize?.height.toInt() ?? 720;
 
+        // 1. Watermark no vídeo
         setState(() {
-          _publishStep = _PublishStep.marcandoVideo;
+          _publishStep    = _PublishStep.marcandoVideo;
           _uploadProgress = 0.0;
         });
 
@@ -671,34 +574,33 @@ class _CriarPostScreenState extends State<CreatePostScreen>
 
         final File videoFinal = watermarkedVideo ?? _video!;
 
+        // 2. Upload do vídeo
         setState(() {
-          _publishStep = _PublishStep.uploadingMedia;
+          _publishStep    = _PublishStep.uploadingMedia;
           _uploadProgress = 0.0;
         });
 
         final ts = DateTime.now().millisecondsSinceEpoch;
-        final videoRef =
-            FirebaseStorage.instance.ref('posts/$uid/videos/$ts.mp4');
-        final videoTask = videoRef.putFile(
-            videoFinal, SettableMetadata(contentType: 'video/mp4'));
-        videoTask.snapshotEvents.listen((s) {
-          if (mounted) {
-            setState(() => _uploadProgress =
-                s.bytesTransferred / (s.totalBytes == 0 ? 1 : s.totalBytes));
-          }
-        });
-        await videoTask;
-        mediaUrl = await videoRef.getDownloadURL();
+        mediaUrl = await CloudinaryService.instance.uploadFile(
+          file: videoFinal,
+          resourceType: CloudinaryResourceType.video,
+          folder: 'posts/$uid/videos',
+          publicId: '$ts',
+          onProgress: (p) {
+            if (mounted) setState(() => _uploadProgress = p);
+          },
+        );
 
         if (watermarkedVideo != null) {
-          try {
-            watermarkedVideo.deleteSync();
-          } catch (_) {}
+          try { watermarkedVideo.deleteSync(); } catch (_) {}
         }
 
+        if (mediaUrl == null) throw Exception('Upload do vídeo falhou.');
+
+        // 3. Thumbnail com watermark
         if (thumbBytesSnapshot != null && thumbBytesSnapshot.isNotEmpty) {
           setState(() {
-            _publishStep = _PublishStep.aplicandoMarca;
+            _publishStep    = _PublishStep.aplicandoMarca;
             _uploadProgress = 0.0;
           });
 
@@ -708,24 +610,20 @@ class _CriarPostScreenState extends State<CreatePostScreen>
           );
 
           setState(() {
-            _publishStep = _PublishStep.uploadingThumb;
+            _publishStep    = _PublishStep.uploadingThumb;
             _uploadProgress = 0.0;
           });
 
-          final thumbRef =
-              FirebaseStorage.instance.ref('posts/$uid/thumbs/$ts.jpg');
-          final thumbTask = thumbRef.putFile(
-            await _bytesToTempFile(thumbWatermarked, 'wm_thumb_$ts.png'),
-            SettableMetadata(contentType: 'image/jpeg'),
+          thumbUrl = await CloudinaryService.instance.uploadBytes(
+            bytes: thumbWatermarked,
+            filename: 'wm_thumb_$ts.jpg',
+            resourceType: CloudinaryResourceType.image,
+            folder: 'posts/$uid/thumbs',
+            publicId: '$ts',
+            onProgress: (p) {
+              if (mounted) setState(() => _uploadProgress = p);
+            },
           );
-          thumbTask.snapshotEvents.listen((s) {
-            if (mounted) {
-              setState(() => _uploadProgress =
-                  s.bytesTransferred / (s.totalBytes == 0 ? 1 : s.totalBytes));
-            }
-          });
-          await thumbTask;
-          thumbUrl = await thumbRef.getDownloadURL();
         }
       }
 
@@ -737,7 +635,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
         userName: userName,
         userAvatar: userAvatar,
         titulo: _tituloCtrl.text.trim(),
-        descricao: _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
+        descricao:
+            _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
         tipo: _tipoAtual,
         visibilidade: _visibilidade.name,
         mediaUrl: mediaUrl,
@@ -788,7 +687,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   @override
   Widget build(BuildContext context) {
     final avatarUrl = widget.userData['avatar'] as String? ?? '';
-    final name = (widget.userData['name'] as String? ?? 'Você').toUpperCase();
+    final name =
+        (widget.userData['name'] as String? ?? 'Você').toUpperCase();
 
     return Scaffold(
       backgroundColor: TabuColors.bg,
@@ -836,18 +736,17 @@ class _CriarPostScreenState extends State<CreatePostScreen>
           _buildPublicarBtn(),
         ])),
         if (_publicando) _buildProgressOverlay(),
-
-        // ← ADICIONE ESTE NOVO OVERLAY AQUI:
         if (_publishStep == _PublishStep.processandoVideo ||
-            _publishStep == _PublishStep.erro && _videoProcessStep.isNotEmpty)
+            (_publishStep == _PublishStep.erro &&
+                _videoProcessStep.isNotEmpty))
           _buildVideoProcessOverlay(),
       ]),
     );
   }
 
+  // ── OVERLAYS ──────────────────────────────────────────────────────────────
   Widget _buildVideoProcessOverlay() {
     final isError = _publishStep == _PublishStep.erro;
-
     return Positioned.fill(
       child: Container(
         color: Colors.black.withOpacity(0.85),
@@ -864,156 +763,117 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                 width: 1,
               ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Ícone animado
-                if (!isError)
-                  SizedBox(
-                    width: 80,
-                    height: 80,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        CircularProgressIndicator(
-                          value: _videoProcessProgress,
-                          color: TabuColors.rosaPrincipal,
-                          backgroundColor: TabuColors.border,
-                          strokeWidth: 3,
-                        ),
-                        const Icon(
-                          Icons.movie_creation_outlined,
-                          color: TabuColors.rosaPrincipal,
-                          size: 32,
-                        ),
-                      ],
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (!isError)
+                SizedBox(
+                  width: 80,
+                  height: 80,
+                  child: Stack(alignment: Alignment.center, children: [
+                    CircularProgressIndicator(
+                      value: _videoProcessProgress,
+                      color: TabuColors.rosaPrincipal,
+                      backgroundColor: TabuColors.border,
+                      strokeWidth: 3,
                     ),
-                  )
-                else
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: const Color(0xFFE85D5D).withOpacity(0.15),
-                      border: Border.all(
-                        color: const Color(0xFFE85D5D),
-                        width: 2,
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.error_outline_rounded,
-                      color: Color(0xFFE85D5D),
-                      size: 36,
-                    ),
+                    const Icon(Icons.movie_creation_outlined,
+                        color: TabuColors.rosaPrincipal, size: 32),
+                  ]),
+                )
+              else
+                Container(
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFFE85D5D).withOpacity(0.15),
+                    border: Border.all(
+                        color: const Color(0xFFE85D5D), width: 2),
                   ),
-
-                const SizedBox(height: 24),
-
-                // Título
-                Text(
-                  isError ? 'PROCESSAMENTO FALHOU' : 'PROCESSANDO VÍDEO',
-                  style: TextStyle(
-                    fontFamily: TabuTypography.displayFont,
-                    fontSize: 16,
-                    letterSpacing: 4,
-                    color:
-                        isError ? const Color(0xFFE85D5D) : TabuColors.branco,
-                  ),
+                  child: const Icon(Icons.error_outline_rounded,
+                      color: Color(0xFFE85D5D), size: 36),
                 ),
-
-                const SizedBox(height: 12),
-
-                // Status atual
-                Text(
-                  _videoProcessStep,
+              const SizedBox(height: 24),
+              Text(
+                isError ? 'PROCESSAMENTO FALHOU' : 'PROCESSANDO VÍDEO',
+                style: TextStyle(
+                  fontFamily: TabuTypography.displayFont,
+                  fontSize: 16,
+                  letterSpacing: 4,
+                  color:
+                      isError ? const Color(0xFFE85D5D) : TabuColors.branco,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(_videoProcessStep,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontFamily: TabuTypography.bodyFont,
-                    fontSize: 12,
-                    letterSpacing: 1,
-                    color: TabuColors.subtle,
-                  ),
-                ),
-
-                if (!isError) ...[
-                  const SizedBox(height: 16),
-
-                  // Barra de progresso
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: _videoProcessProgress,
-                      backgroundColor: TabuColors.border,
-                      color: TabuColors.rosaPrincipal,
-                      minHeight: 4,
-                    ),
-                  ),
-
-                  const SizedBox(height: 8),
-
-                  Text(
-                    '${(_videoProcessProgress * 100).toInt()}%',
-                    style: const TextStyle(
                       fontFamily: TabuTypography.bodyFont,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: TabuColors.rosaPrincipal,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                ],
-
-                const SizedBox(height: 20),
-
-                // Dica
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isError
-                        ? const Color(0xFF3D0A0A)
-                        : TabuColors.rosaPrincipal.withOpacity(0.08),
-                    border: Border.all(
-                      color: isError
-                          ? const Color(0xFFE85D5D).withOpacity(0.3)
-                          : TabuColors.rosaPrincipal.withOpacity(0.2),
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isError
-                            ? Icons.info_outline
-                            : Icons.tips_and_updates_outlined,
-                        size: 14,
-                        color: isError
-                            ? const Color(0xFFE85D5D)
-                            : TabuColors.rosaPrincipal,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          isError
-                              ? 'Usando vídeo original sem otimização'
-                              : 'Otimizando para melhor qualidade...',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: TabuTypography.bodyFont,
-                            fontSize: 10,
-                            letterSpacing: 0.5,
-                            color: isError
-                                ? const Color(0xFFE85D5D)
-                                : TabuColors.rosaPrincipal.withOpacity(0.9),
-                          ),
-                        ),
-                      ),
-                    ],
+                      fontSize: 12,
+                      letterSpacing: 1,
+                      color: TabuColors.subtle)),
+              if (!isError) ...[
+                const SizedBox(height: 16),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: _videoProcessProgress,
+                    backgroundColor: TabuColors.border,
+                    color: TabuColors.rosaPrincipal,
+                    minHeight: 4,
                   ),
                 ),
+                const SizedBox(height: 8),
+                Text('${(_videoProcessProgress * 100).toInt()}%',
+                    style: const TextStyle(
+                        fontFamily: TabuTypography.bodyFont,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: TabuColors.rosaPrincipal,
+                        letterSpacing: 2)),
               ],
-            ),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isError
+                      ? const Color(0xFF3D0A0A)
+                      : TabuColors.rosaPrincipal.withOpacity(0.08),
+                  border: Border.all(
+                    color: isError
+                        ? const Color(0xFFE85D5D).withOpacity(0.3)
+                        : TabuColors.rosaPrincipal.withOpacity(0.2),
+                    width: 0.8,
+                  ),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                    isError
+                        ? Icons.info_outline
+                        : Icons.tips_and_updates_outlined,
+                    size: 14,
+                    color: isError
+                        ? const Color(0xFFE85D5D)
+                        : TabuColors.rosaPrincipal,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      isError
+                          ? 'Usando vídeo original sem otimização'
+                          : 'Otimizando para melhor qualidade...',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontFamily: TabuTypography.bodyFont,
+                          fontSize: 10,
+                          letterSpacing: 0.5,
+                          color: isError
+                              ? const Color(0xFFE85D5D)
+                              : TabuColors.rosaPrincipal.withOpacity(0.9)),
+                    ),
+                  ),
+                ]),
+              ),
+            ]),
           ),
         ),
       ),
@@ -1022,13 +882,13 @@ class _CriarPostScreenState extends State<CreatePostScreen>
 
   Widget _buildProgressOverlay() {
     final label = switch (_publishStep) {
-      _PublishStep.aplicandoMarca => 'APLICANDO MARCA D\'ÁGUA...',
-      _PublishStep.marcandoVideo => 'GRAVANDO MARCA NO VÍDEO...',
-      _PublishStep.uploadingMedia =>
+      _PublishStep.aplicandoMarca  => 'APLICANDO MARCA D\'ÁGUA...',
+      _PublishStep.marcandoVideo   => 'GRAVANDO MARCA NO VÍDEO...',
+      _PublishStep.uploadingMedia  =>
         _tipoAtual == 'video' ? 'ENVIANDO VÍDEO...' : 'ENVIANDO FOTO...',
-      _PublishStep.uploadingThumb => 'ENVIANDO CAPA...',
-      _PublishStep.salvando => 'PUBLICANDO...',
-      _ => 'AGUARDE...',
+      _PublishStep.uploadingThumb  => 'ENVIANDO CAPA...',
+      _PublishStep.salvando        => 'PUBLICANDO...',
+      _                            => 'AGUARDE...',
     };
 
     return Positioned.fill(
@@ -1049,35 +909,35 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                 if (_uploadProgress > 0)
                   Text('${(_uploadProgress * 100).toInt()}%',
                       style: const TextStyle(
-                        fontFamily: TabuTypography.bodyFont,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      )),
+                          fontFamily: TabuTypography.bodyFont,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white)),
               ]),
             ),
             const SizedBox(height: 20),
             Text(label,
                 style: const TextStyle(
-                  fontFamily: TabuTypography.bodyFont,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 2.5,
-                  color: Colors.white,
-                )),
+                    fontFamily: TabuTypography.bodyFont,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 2.5,
+                    color: Colors.white)),
           ]),
         ),
       ),
     );
   }
 
+  // ── TOP BAR ───────────────────────────────────────────────────────────────
   Widget _buildTopBar() => Padding(
       padding: const EdgeInsets.fromLTRB(4, 10, 16, 10),
       child: Row(children: [
         IconButton(
             icon: const Icon(Icons.arrow_back_ios_new,
                 color: TabuColors.dim, size: 18),
-            onPressed: _publicando ? null : () => Navigator.pop(context)),
+            onPressed:
+                _publicando ? null : () => Navigator.pop(context)),
         const Expanded(
             child: Text('NOVO POST',
                 textAlign: TextAlign.center,
@@ -1105,7 +965,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
             height: 42,
             decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: TabuColors.borderMid, width: 1),
+                border:
+                    Border.all(color: TabuColors.borderMid, width: 1),
                 gradient: const LinearGradient(
                     colors: [TabuColors.rosaDeep, TabuColors.rosaPrincipal],
                     begin: Alignment.topLeft,
@@ -1132,7 +993,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                   color: TabuColors.branco)),
           const SizedBox(height: 3),
           Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                   color: TabuColors.rosaPrincipal.withOpacity(0.12),
                   border: Border.all(
@@ -1198,7 +1060,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
         Container(
             decoration: BoxDecoration(
                 color: TabuColors.bgCard,
-                border: Border.all(color: TabuColors.border, width: 0.8)),
+                border:
+                    Border.all(color: TabuColors.border, width: 0.8)),
             child: TabBar(
                 controller: _tabController,
                 indicatorColor: TabuColors.rosaPrincipal,
@@ -1218,7 +1081,9 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                     fontWeight: FontWeight.w600,
                     letterSpacing: 2),
                 tabs: const [
-                  Tab(icon: Icon(Icons.photo_outlined, size: 15), text: 'FOTO'),
+                  Tab(
+                      icon: Icon(Icons.photo_outlined, size: 15),
+                      text: 'FOTO'),
                   Tab(
                       icon: Icon(Icons.text_fields_rounded, size: 15),
                       text: 'TEXTO'),
@@ -1245,8 +1110,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                       .animate(anim),
                   child: child)),
           child: switch (_tabController.index) {
-            0 =>
-              KeyedSubtree(key: const ValueKey('foto'), child: _buildTabFoto()),
+            0 => KeyedSubtree(
+                key: const ValueKey('foto'), child: _buildTabFoto()),
             1 => KeyedSubtree(
                 key: const ValueKey('texto'), child: _buildTabTexto()),
             2 => KeyedSubtree(
@@ -1256,6 +1121,7 @@ class _CriarPostScreenState extends State<CreatePostScreen>
             _ => const SizedBox.shrink(),
           }));
 
+  // ── TABS ──────────────────────────────────────────────────────────────────
   Widget _buildTabFoto() =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         GestureDetector(
@@ -1278,7 +1144,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            child: _WatermarkPreviewBar(userName: _userName)),
+                            child: _WatermarkPreviewBar(
+                                userName: _userName)),
                         Positioned.fill(
                             child: Container(
                                 decoration: BoxDecoration(
@@ -1296,42 +1163,43 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                               const SizedBox(width: 6),
                               _MiniBtn(
                                   icon: Icons.close,
-                                  onTap: () => setState(() => _foto = null)),
+                                  onTap: () =>
+                                      setState(() => _foto = null)),
                             ])),
                       ])
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                            Container(
-                                width: 56,
-                                height: 56,
-                                decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: TabuColors.rosaPrincipal
-                                        .withOpacity(0.1),
-                                    border: Border.all(
-                                        color: TabuColors.rosaPrincipal
-                                            .withOpacity(0.3),
-                                        width: 1)),
-                                child: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                    color: TabuColors.rosaPrincipal,
-                                    size: 26)),
-                            const SizedBox(height: 12),
-                            const Text('TOQUE PARA ADICIONAR FOTO',
-                                style: TextStyle(
-                                    fontFamily: TabuTypography.bodyFont,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 2.5,
-                                    color: TabuColors.subtle)),
-                            const SizedBox(height: 4),
-                            const Text('câmera ou galeria',
-                                style: TextStyle(
-                                    fontFamily: TabuTypography.bodyFont,
-                                    fontSize: 11,
-                                    color: TabuColors.subtle)),
-                          ]))),
+                          Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: TabuColors.rosaPrincipal
+                                      .withOpacity(0.1),
+                                  border: Border.all(
+                                      color: TabuColors.rosaPrincipal
+                                          .withOpacity(0.3),
+                                      width: 1)),
+                              child: const Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  color: TabuColors.rosaPrincipal,
+                                  size: 26)),
+                          const SizedBox(height: 12),
+                          const Text('TOQUE PARA ADICIONAR FOTO',
+                              style: TextStyle(
+                                  fontFamily: TabuTypography.bodyFont,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2.5,
+                                  color: TabuColors.subtle)),
+                          const SizedBox(height: 4),
+                          const Text('câmera ou galeria',
+                              style: TextStyle(
+                                  fontFamily: TabuTypography.bodyFont,
+                                  fontSize: 11,
+                                  color: TabuColors.subtle)),
+                        ]))),
         if (_foto != null)
           Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -1344,10 +1212,12 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                         fontFamily: TabuTypography.bodyFont,
                         fontSize: 9,
                         letterSpacing: 1,
-                        color: TabuColors.rosaPrincipal.withOpacity(0.7))),
+                        color:
+                            TabuColors.rosaPrincipal.withOpacity(0.7))),
               ])),
         const SizedBox(height: 16),
-        _buildCampoDescricao(hint: 'Adicione uma legenda...', opcional: true),
+        _buildCampoDescricao(
+            hint: 'Adicione uma legenda...', opcional: true),
       ]);
 
   Widget _buildTabTexto() => _buildCampoDescricao(
@@ -1397,26 +1267,28 @@ class _CriarPostScreenState extends State<CreatePostScreen>
               GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 6,
-                      crossAxisSpacing: 8,
-                      mainAxisSpacing: 8,
-                      childAspectRatio: 1),
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 6,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 1),
                   itemCount: group.value.length,
                   itemBuilder: (_, i) {
                     final emoji = group.value[i];
-                    final sel = _emojiSelecionado == emoji;
+                    final sel   = _emojiSelecionado == emoji;
                     return GestureDetector(
                         onTap: () {
-                          setState(
-                              () => _emojiSelecionado = sel ? null : emoji);
+                          setState(() =>
+                              _emojiSelecionado = sel ? null : emoji);
                           HapticFeedback.selectionClick();
                         },
                         child: AnimatedContainer(
                             duration: const Duration(milliseconds: 150),
                             decoration: BoxDecoration(
                                 color: sel
-                                    ? TabuColors.rosaPrincipal.withOpacity(0.15)
+                                    ? TabuColors.rosaPrincipal
+                                        .withOpacity(0.15)
                                     : TabuColors.bgCard,
                                 border: Border.all(
                                     color: sel
@@ -1425,7 +1297,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                                     width: sel ? 1.5 : 0.8)),
                             child: Center(
                                 child: Text(emoji,
-                                    style: const TextStyle(fontSize: 26)))));
+                                    style: const TextStyle(
+                                        fontSize: 26)))));
                   }),
               const SizedBox(height: 12),
             ])),
@@ -1436,7 +1309,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   Widget _buildTabVideo() =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         GestureDetector(
-            onTap: _video == null ? _showVideoSheet : _toggleVideoPlay,
+            onTap:
+                _video == null ? _showVideoSheet : _toggleVideoPlay,
             child: AnimatedContainer(
                 duration: const Duration(milliseconds: 300),
                 width: double.infinity,
@@ -1457,7 +1331,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                                 fit: BoxFit.cover,
                                 child: SizedBox(
                                     width: _videoCtrl!.value.size.width,
-                                    height: _videoCtrl!.value.size.height,
+                                    height:
+                                        _videoCtrl!.value.size.height,
                                     child: VideoPlayer(_videoCtrl!)))),
                         if (!_videoPlaying && _thumbBytes != null)
                           Positioned.fill(
@@ -1474,24 +1349,32 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            child: _WatermarkPreviewBar(userName: _userName)),
+                            child: _WatermarkPreviewBar(
+                                userName: _userName)),
                         Center(
                             child: AnimatedOpacity(
                                 opacity: _videoPlaying ? 0.0 : 1.0,
-                                duration: const Duration(milliseconds: 200),
+                                duration:
+                                    const Duration(milliseconds: 200),
                                 child: Container(
                                     width: 56,
                                     height: 56,
                                     decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: Colors.black.withOpacity(0.55),
+                                        color: Colors.black
+                                            .withOpacity(0.55),
                                         border: Border.all(
-                                            color: TabuColors.rosaPrincipal,
+                                            color:
+                                                TabuColors.rosaPrincipal,
                                             width: 1.5)),
-                                    child: const Icon(Icons.play_arrow_rounded,
-                                        color: Colors.white, size: 30)))),
+                                    child: const Icon(
+                                        Icons.play_arrow_rounded,
+                                        color: Colors.white,
+                                        size: 30)))),
                         Positioned(
-                            bottom: 36, left: 10, child: _buildDuracaoBadge()),
+                            bottom: 36,
+                            left: 10,
+                            child: _buildDuracaoBadge()),
                         Positioned(
                             top: 8,
                             right: 8,
@@ -1500,59 +1383,66 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                                   icon: Icons.edit_outlined,
                                   onTap: _showVideoSheet),
                               const SizedBox(width: 6),
-                              _MiniBtn(icon: Icons.close, onTap: _removerVideo),
+                              _MiniBtn(
+                                  icon: Icons.close,
+                                  onTap: _removerVideo),
                             ])),
                         Positioned(
                             bottom: 0,
                             left: 0,
                             right: 0,
-                            child: _VideoProgressBar(controller: _videoCtrl!)),
+                            child: _VideoProgressBar(
+                                controller: _videoCtrl!)),
                       ])
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                            Container(
-                                width: 56,
-                                height: 56,
-                                decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: TabuColors.rosaPrincipal
-                                        .withOpacity(0.1),
-                                    border: Border.all(
-                                        color: TabuColors.rosaPrincipal
-                                            .withOpacity(0.3),
-                                        width: 1)),
-                                child: const Icon(Icons.video_call_outlined,
-                                    color: TabuColors.rosaPrincipal, size: 28)),
-                            const SizedBox(height: 12),
-                            const Text('TOQUE PARA ADICIONAR VÍDEO',
-                                style: TextStyle(
-                                    fontFamily: TabuTypography.bodyFont,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 2.5,
-                                    color: TabuColors.subtle)),
-                            const SizedBox(height: 4),
-                            Text(
-                                'câmera ou galeria · máx $_maxVideoSeconds seg',
-                                style: const TextStyle(
-                                    fontFamily: TabuTypography.bodyFont,
-                                    fontSize: 11,
-                                    color: TabuColors.subtle)),
-                          ]))),
+                          Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: TabuColors.rosaPrincipal
+                                      .withOpacity(0.1),
+                                  border: Border.all(
+                                      color: TabuColors.rosaPrincipal
+                                          .withOpacity(0.3),
+                                      width: 1)),
+                              child: const Icon(
+                                  Icons.video_call_outlined,
+                                  color: TabuColors.rosaPrincipal,
+                                  size: 28)),
+                          const SizedBox(height: 12),
+                          const Text('TOQUE PARA ADICIONAR VÍDEO',
+                              style: TextStyle(
+                                  fontFamily: TabuTypography.bodyFont,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2.5,
+                                  color: TabuColors.subtle)),
+                          const SizedBox(height: 4),
+                          Text(
+                              'câmera ou galeria · máx $_maxVideoSeconds seg',
+                              style: const TextStyle(
+                                  fontFamily: TabuTypography.bodyFont,
+                                  fontSize: 11,
+                                  color: TabuColors.subtle)),
+                        ]))),
         if (_video != null &&
             _videoCtrl != null &&
             _videoCtrl!.value.isInitialized)
           Padding(
               padding: const EdgeInsets.only(top: 8),
               child: _buildEscolherCapaBtn()),
-        
         if (_video != null &&
             _compressProgress >= 1.0 &&
             _videoTamanhoOriginal != null)
           Padding(
-              padding: const EdgeInsets.only(top: 8), child: _buildSizeChip()),
-        if (_video != null && _videoDuration != null && !_videoDuracaoValida)
+              padding: const EdgeInsets.only(top: 8),
+              child: _buildSizeChip()),
+        if (_video != null &&
+            _videoDuration != null &&
+            !_videoDuracaoValida)
           Padding(
               padding: const EdgeInsets.only(top: 8),
               child: _buildAvisoDuracao()),
@@ -1568,7 +1458,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                         fontFamily: TabuTypography.bodyFont,
                         fontSize: 9,
                         letterSpacing: 1,
-                        color: TabuColors.rosaPrincipal.withOpacity(0.7))),
+                        color:
+                            TabuColors.rosaPrincipal.withOpacity(0.7))),
               ])),
         const SizedBox(height: 16),
         _buildCampoDescricao(
@@ -1589,7 +1480,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                       ? TabuColors.rosaPrincipal.withOpacity(0.6)
                       : TabuColors.border,
                   width: _capaPersonalizada ? 1.2 : 0.8)),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          child:
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             if (_thumbBytes != null)
               Container(
                   width: 36,
@@ -1610,7 +1502,10 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                 size: 15),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_capaPersonalizada ? 'CAPA PERSONALIZADA' : 'ESCOLHER CAPA',
+              Text(
+                  _capaPersonalizada
+                      ? 'CAPA PERSONALIZADA'
+                      : 'ESCOLHER CAPA',
                   style: TextStyle(
                       fontFamily: TabuTypography.bodyFont,
                       fontSize: 10,
@@ -1631,16 +1526,17 @@ class _CriarPostScreenState extends State<CreatePostScreen>
             ]),
           ])));
 
-
   Widget _buildSizeChip() {
-    final original = _videoTamanhoOriginal ?? '?';
+    final original   = _videoTamanhoOriginal ?? '?';
     final comprimido = _videoTamanhoComprimido;
     return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
             color: TabuColors.bgCard,
             border: Border.all(
-                color: TabuColors.rosaPrincipal.withOpacity(0.25), width: 0.8)),
+                color: TabuColors.rosaPrincipal.withOpacity(0.25),
+                width: 0.8)),
         child: Row(children: [
           const Icon(Icons.compress_rounded,
               color: TabuColors.rosaPrincipal, size: 14),
@@ -1655,7 +1551,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                     color: TabuColors.branco)),
             const SizedBox(width: 6),
             Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                     color: TabuColors.rosaPrincipal.withOpacity(0.15),
                     border: Border.all(
@@ -1681,9 +1578,10 @@ class _CriarPostScreenState extends State<CreatePostScreen>
   Widget _buildDuracaoBadge() {
     if (_videoDuration == null) return const SizedBox.shrink();
     final secs = _videoDuration!.inSeconds;
-    final ok = secs <= _maxVideoSeconds;
+    final ok   = secs <= _maxVideoSeconds;
     return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding:
+            const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
             color: Colors.black.withOpacity(0.65),
             border: Border.all(
@@ -1694,7 +1592,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.timer_outlined,
               size: 11,
-              color: ok ? TabuColors.rosaPrincipal : const Color(0xFFE85D5D)),
+              color:
+                  ok ? TabuColors.rosaPrincipal : const Color(0xFFE85D5D)),
           const SizedBox(width: 4),
           Text('${secs}s / ${_maxVideoSeconds}s',
               style: TextStyle(
@@ -1711,7 +1610,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
       decoration: BoxDecoration(
           color: const Color(0xFF3D0A0A),
           border: Border.all(
-              color: const Color(0xFFE85D5D).withOpacity(0.5), width: 0.8)),
+              color: const Color(0xFFE85D5D).withOpacity(0.5),
+              width: 0.8)),
       child: Row(children: [
         const Icon(Icons.error_outline_rounded,
             color: Color(0xFFE85D5D), size: 16),
@@ -1726,7 +1626,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                     color: Color(0xFFE85D5D)))),
       ]));
 
-  Widget _buildCampoDescricao({required String hint, required bool opcional}) =>
+  Widget _buildCampoDescricao(
+          {required String hint, required bool opcional}) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           _Label('DESCRIÇÃO'),
@@ -1744,7 +1645,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
         Container(
             decoration: BoxDecoration(
                 color: TabuColors.bgCard,
-                border: Border.all(color: TabuColors.border, width: 0.8)),
+                border:
+                    Border.all(color: TabuColors.border, width: 0.8)),
             child: TextField(
                 controller: _descCtrl,
                 focusNode: _descFocus,
@@ -1782,9 +1684,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
         const SizedBox(height: 16),
         _Label('VISIBILIDADE'),
         const SizedBox(height: 10),
-        Row(
-            children: _Visibilidade.values.map((v) {
-          final sel = _visibilidade == v;
+        Row(children: _Visibilidade.values.map((v) {
+          final sel    = _visibilidade == v;
           final isLast = v == _Visibilidade.values.last;
           return Expanded(
               child: GestureDetector(
@@ -1827,8 +1728,8 @@ class _CriarPostScreenState extends State<CreatePostScreen>
     return Container(
         decoration: const BoxDecoration(
             color: TabuColors.bgAlt,
-            border:
-                Border(top: BorderSide(color: TabuColors.border, width: 0.5))),
+            border: Border(
+                top: BorderSide(color: TabuColors.border, width: 0.5))),
         padding: EdgeInsets.fromLTRB(
             20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
         child: GestureDetector(
@@ -1844,8 +1745,9 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                             ? TabuColors.rosaPrincipal
                             : TabuColors.bgCard,
                     border: Border.all(
-                        color:
-                            can ? TabuColors.rosaPrincipal : TabuColors.border,
+                        color: can
+                            ? TabuColors.rosaPrincipal
+                            : TabuColors.border,
                         width: 0.8),
                     boxShadow: can
                         ? [
@@ -1871,34 +1773,38 @@ class _CriarPostScreenState extends State<CreatePostScreen>
                                     SizedBox(width: 8),
                                     Text('TENTAR NOVAMENTE',
                                         style: TextStyle(
-                                            fontFamily: TabuTypography.bodyFont,
+                                            fontFamily:
+                                                TabuTypography.bodyFont,
                                             fontSize: 13,
                                             fontWeight: FontWeight.w700,
                                             letterSpacing: 2,
                                             color: Colors.white)),
                                   ])
-                            : Row(mainAxisSize: MainAxisSize.min, children: [
-                                Icon(Icons.send_rounded,
-                                    color: can
-                                        ? TabuColors.branco
-                                        : TabuColors.subtle,
-                                    size: 16),
-                                const SizedBox(width: 10),
-                                Text('PUBLICAR',
-                                    style: TextStyle(
-                                        fontFamily: TabuTypography.bodyFont,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 3,
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                    Icon(Icons.send_rounded,
                                         color: can
                                             ? TabuColors.branco
-                                            : TabuColors.subtle)),
-                              ])))));
+                                            : TabuColors.subtle,
+                                        size: 16),
+                                    const SizedBox(width: 10),
+                                    Text('PUBLICAR',
+                                        style: TextStyle(
+                                            fontFamily:
+                                                TabuTypography.bodyFont,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 3,
+                                            color: can
+                                                ? TabuColors.branco
+                                                : TabuColors.subtle)),
+                                  ])))));
   }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  WATERMARK PREVIEW BAR  —  preview visual na UI (não entra no upload)
+//  WATERMARK PREVIEW BAR
 // ══════════════════════════════════════════════════════════════════════════════
 class _WatermarkPreviewBar extends StatelessWidget {
   final String userName;
@@ -1909,13 +1815,16 @@ class _WatermarkPreviewBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.transparent, Colors.black.withOpacity(0.55)]),
-      ),
+          gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.transparent,
+                Colors.black.withOpacity(0.55)
+              ])),
       child: Row(children: [
-        Container(width: 1.5, height: 16, color: Colors.white.withOpacity(0.9)),
+        Container(
+            width: 1.5, height: 16, color: Colors.white.withOpacity(0.9)),
         const SizedBox(width: 7),
         const Text('TABU',
             style: TextStyle(
@@ -1952,7 +1861,7 @@ class _WatermarkPreviewBar extends StatelessWidget {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  FRAME PICKER SHEET
+//  FRAME PICKER SHEET  (inalterado)
 // ══════════════════════════════════════════════════════════════════════════════
 class _FramePickerSheet extends StatefulWidget {
   final VideoPlayerController videoCtrl;
@@ -1974,7 +1883,7 @@ class _FramePickerSheet extends StatefulWidget {
 class _FramePickerSheetState extends State<_FramePickerSheet> {
   late double _sliderValue;
   bool _capturando = false;
-  bool _seekando = false;
+  bool _seekando   = false;
 
   final _repaintKey = GlobalKey();
 
@@ -1982,7 +1891,7 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
   void initState() {
     super.initState();
     final total = widget.totalDuration.inMilliseconds;
-    final pos = widget.videoCtrl.value.position.inMilliseconds;
+    final pos   = widget.videoCtrl.value.position.inMilliseconds;
     _sliderValue = total > 0 ? (pos / total).clamp(0.0, 1.0) : 0.0;
     widget.videoCtrl.pause();
   }
@@ -1995,7 +1904,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
     _seekando = true;
     setState(() => _sliderValue = v);
     await widget.videoCtrl.seekTo(Duration(
-        milliseconds: (v * widget.totalDuration.inMilliseconds).round()));
+        milliseconds:
+            (v * widget.totalDuration.inMilliseconds).round()));
     widget.videoCtrl.pause();
     if (mounted) setState(() => _seekando = false);
   }
@@ -2005,7 +1915,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
     setState(() => _capturando = true);
 
     try {
-      await widget.videoCtrl.seekTo(Duration(milliseconds: _positionMs));
+      await widget.videoCtrl
+          .seekTo(Duration(milliseconds: _positionMs));
       widget.videoCtrl.pause();
       await Future.delayed(const Duration(milliseconds: 150));
       await _aguardarProximoFrame();
@@ -2015,10 +1926,13 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
           as RenderRepaintBoundary?;
       if (boundary == null) throw Exception('RepaintBoundary não encontrado');
 
-      final dpr =
-          ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 2.0;
-      final image = await boundary.toImage(pixelRatio: dpr);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      final dpr = ui.PlatformDispatcher.instance.implicitView
+              ?.devicePixelRatio ??
+          2.0;
+      final image =
+          await boundary.toImage(pixelRatio: dpr);
+      final byteData =
+          await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
 
       if (byteData == null) throw Exception('toByteData retornou null');
@@ -2035,7 +1949,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
             behavior: SnackBarBehavior.floating,
             margin: EdgeInsets.all(16),
             shape: RoundedRectangleBorder(),
-            content: Text('Não foi possível capturar o frame. Tente novamente.',
+            content: Text(
+                'Não foi possível capturar o frame. Tente novamente.',
                 style: TextStyle(
                     fontFamily: TabuTypography.bodyFont,
                     fontSize: 11,
@@ -2061,14 +1976,15 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
   @override
   Widget build(BuildContext context) {
     final totalMs = widget.totalDuration.inMilliseconds;
-    final posMs = _positionMs;
+    final posMs   = _positionMs;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.88,
       decoration: const BoxDecoration(
           color: TabuColors.bgAlt,
           border: Border(
-              top: BorderSide(color: TabuColors.rosaPrincipal, width: 1.5))),
+              top: BorderSide(
+                  color: TabuColors.rosaPrincipal, width: 1.5))),
       child: Column(children: [
         Container(
             width: 36,
@@ -2091,7 +2007,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                             letterSpacing: 4,
                             color: TabuColors.branco)),
                     SizedBox(height: 3),
-                    Text('arraste o slider para selecionar o frame',
+                    Text(
+                        'arraste o slider para selecionar o frame',
                         style: TextStyle(
                             fontFamily: TabuTypography.bodyFont,
                             fontSize: 10,
@@ -2105,8 +2022,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                       height: 32,
                       decoration: BoxDecoration(
                           color: TabuColors.bgCard,
-                          border:
-                              Border.all(color: TabuColors.border, width: 0.8)),
+                          border: Border.all(
+                              color: TabuColors.border, width: 0.8)),
                       child: const Icon(Icons.close,
                           color: TabuColors.subtle, size: 16))),
             ])),
@@ -2127,10 +2044,12 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                               child: FittedBox(
                                   fit: BoxFit.contain,
                                   child: SizedBox(
-                                      width: widget.videoCtrl.value.size.width,
-                                      height:
-                                          widget.videoCtrl.value.size.height,
-                                      child: VideoPlayer(widget.videoCtrl)))))),
+                                      width: widget
+                                          .videoCtrl.value.size.width,
+                                      height: widget
+                                          .videoCtrl.value.size.height,
+                                      child: VideoPlayer(
+                                          widget.videoCtrl)))))),
                   if (_seekando)
                     Positioned.fill(
                         child: Container(
@@ -2151,8 +2070,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                           decoration: BoxDecoration(
                               color: Colors.black.withOpacity(0.75),
                               border: Border.all(
-                                  color:
-                                      TabuColors.rosaPrincipal.withOpacity(0.6),
+                                  color: TabuColors.rosaPrincipal
+                                      .withOpacity(0.6),
                                   width: 0.8)),
                           child: Text(_formatDuration(posMs),
                               style: const TextStyle(
@@ -2176,7 +2095,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                                 SizedBox(width: 4),
                                 Text('CAPA',
                                     style: TextStyle(
-                                        fontFamily: TabuTypography.bodyFont,
+                                        fontFamily:
+                                            TabuTypography.bodyFont,
                                         fontSize: 8,
                                         fontWeight: FontWeight.w700,
                                         letterSpacing: 2,
@@ -2210,8 +2130,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                           thumbColor: TabuColors.rosaPrincipal,
                           thumbShape: const RoundSliderThumbShape(
                               enabledThumbRadius: 8, elevation: 0),
-                          overlayShape:
-                              const RoundSliderOverlayShape(overlayRadius: 16),
+                          overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 16),
                           overlayColor:
                               TabuColors.rosaPrincipal.withOpacity(0.15),
                           trackHeight: 3),
@@ -2222,8 +2142,9 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                           onChanged: (v) => _onSliderChanged(v),
                           onChangeEnd: (v) async {
                             setState(() => _sliderValue = v);
-                            await widget.videoCtrl.seekTo(
-                                Duration(milliseconds: (v * totalMs).round()));
+                            await widget.videoCtrl.seekTo(Duration(
+                                milliseconds:
+                                    (v * totalMs).round()));
                             widget.videoCtrl.pause();
                           })),
                   const SizedBox(height: 8),
@@ -2265,7 +2186,8 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
           decoration: const BoxDecoration(
               color: TabuColors.bgAlt,
               border: Border(
-                  top: BorderSide(color: TabuColors.border, width: 0.5))),
+                  top: BorderSide(
+                      color: TabuColors.border, width: 0.5))),
           padding: EdgeInsets.fromLTRB(
               20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
           child: GestureDetector(
@@ -2295,9 +2217,11 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
                                   Icon(Icons.check_rounded,
                                       color: Colors.white, size: 18),
                                   SizedBox(width: 10),
-                                  Text('USAR ESTE FRAME COMO CAPA',
+                                  Text(
+                                      'USAR ESTE FRAME COMO CAPA',
                                       style: TextStyle(
-                                          fontFamily: TabuTypography.bodyFont,
+                                          fontFamily:
+                                              TabuTypography.bodyFont,
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
                                           letterSpacing: 2,
@@ -2310,7 +2234,7 @@ class _FramePickerSheetState extends State<_FramePickerSheet> {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  WIDGET — BARRA DE PROGRESSO DO VÍDEO
+//  BARRA DE PROGRESSO DO VÍDEO  (inalterada)
 // ══════════════════════════════════════════════════════════════════════════════
 class _VideoProgressBar extends StatefulWidget {
   final VideoPlayerController controller;
@@ -2332,14 +2256,13 @@ class _VideoProgressBarState extends State<_VideoProgressBar> {
     super.dispose();
   }
 
-  void _update() {
-    if (mounted) setState(() {});
-  }
+  void _update() { if (mounted) setState(() {}); }
 
   @override
   Widget build(BuildContext context) {
-    final pos = widget.controller.value.position.inMilliseconds.toDouble();
-    final total = widget.controller.value.duration.inMilliseconds.toDouble();
+    final pos   = widget.controller.value.position.inMilliseconds.toDouble();
+    final total =
+        widget.controller.value.duration.inMilliseconds.toDouble();
     final pct = total > 0 ? (pos / total).clamp(0.0, 1.0) : 0.0;
     return Container(
         height: 3,
@@ -2357,7 +2280,7 @@ class _VideoProgressBarState extends State<_VideoProgressBar> {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  ENUMS E WIDGETS AUXILIARES
+//  ENUMS E WIDGETS AUXILIARES  (inalterados)
 // ══════════════════════════════════════════════════════════════════════════════
 enum _Visibilidade {
   publico(Icons.public_rounded, 'PÚBLICO'),
@@ -2394,7 +2317,8 @@ class _MiniBtn extends StatelessWidget {
           height: 30,
           decoration: BoxDecoration(
               color: Colors.black.withOpacity(0.65),
-              border: Border.all(color: TabuColors.borderMid, width: 0.8)),
+              border:
+                  Border.all(color: TabuColors.borderMid, width: 0.8)),
           child: Icon(icon, color: TabuColors.branco, size: 15)));
 }
 
@@ -2404,19 +2328,21 @@ class _SheetTile extends StatelessWidget {
   final String sublabel;
   final bool danger;
   final VoidCallback onTap;
-  const _SheetTile(
-      {required this.icon,
-      required this.label,
-      required this.sublabel,
-      required this.onTap,
-      this.danger = false});
+  const _SheetTile({
+    required this.icon,
+    required this.label,
+    required this.sublabel,
+    required this.onTap,
+    this.danger = false,
+  });
   @override
   Widget build(BuildContext context) {
     final color = danger ? const Color(0xFFE85D5D) : TabuColors.branco;
     return InkWell(
         onTap: onTap,
         child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            padding: const EdgeInsets.symmetric(
+                horizontal: 24, vertical: 14),
             child: Row(children: [
               Container(
                   width: 38,
@@ -2427,21 +2353,23 @@ class _SheetTile extends StatelessWidget {
                           color: color.withOpacity(0.3), width: 0.8)),
                   child: Icon(icon, color: color, size: 18)),
               const SizedBox(width: 16),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label,
-                    style: TextStyle(
-                        fontFamily: TabuTypography.bodyFont,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2,
-                        color: color)),
-                Text(sublabel,
-                    style: const TextStyle(
-                        fontFamily: TabuTypography.bodyFont,
-                        fontSize: 10,
-                        letterSpacing: 0.5,
-                        color: TabuColors.subtle)),
-              ]),
+              Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: TextStyle(
+                            fontFamily: TabuTypography.bodyFont,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 2,
+                            color: color)),
+                    Text(sublabel,
+                        style: const TextStyle(
+                            fontFamily: TabuTypography.bodyFont,
+                            fontSize: 10,
+                            letterSpacing: 0.5,
+                            color: TabuColors.subtle)),
+                  ]),
             ])));
   }
 }
@@ -2459,7 +2387,8 @@ class _PostBg extends CustomPainter {
             TabuColors.rosaPrincipal.withOpacity(0.06),
             Colors.transparent
           ]).createShader(Rect.fromCircle(
-              center: Offset(size.width * 0.9, size.height * 0.04),
+              center:
+                  Offset(size.width * 0.9, size.height * 0.04),
               radius: size.width * 0.6)));
   }
 

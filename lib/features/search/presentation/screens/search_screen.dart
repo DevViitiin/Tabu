@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 
 import 'package:tabuapp/core/providers/block_provider.dart';
+import 'package:tabuapp/core/theme/tabu_theme.dart';
 import 'package:tabuapp/features/search/presentation/bloc/search_bloc.dart';
 import 'package:tabuapp/features/search/presentation/bloc/search_event.dart';
 import 'package:tabuapp/features/search/presentation/bloc/search_filters.dart';
@@ -19,6 +20,7 @@ import 'package:tabuapp/features/search/presentation/widgets/party_detail_sheet.
 import 'package:tabuapp/features/search/di/search_injection.dart';
 import 'package:tabuapp/screens/screens_home/home_screen/perfis/public_profile_screen.dart';
 import 'package:tabuapp/features/search/data/services/ibge_service.dart';
+
 class SearchScreen extends StatelessWidget {
   final String myUid;
 
@@ -26,9 +28,6 @@ class SearchScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Lê blockedIds do BlockProvider antes de criar o BLoC.
-    // O BLoC também fará merge com dados frescos do Firebase no _onInitialized,
-    // então este snapshot inicial apenas evita o flash do primeiro render.
     final blockedIds = context.read<BlockProvider>().allBlockedIds;
 
     return BlocProvider(
@@ -56,8 +55,6 @@ class _SearchViewState extends State<_SearchView> {
   final _ibgeService = IbgeService();
   bool _isLocating = false;
 
-  // Guardamos o último set conhecido para comparar e evitar dispatches
-  // desnecessários quando o BlockProvider notifica por outras razões.
   Set<String> _lastKnownBlockedIds = {};
 
   @override
@@ -65,8 +62,6 @@ class _SearchViewState extends State<_SearchView> {
     super.initState();
     _scrollController.addListener(_onScroll);
 
-    // Registra listener no BlockProvider após o primeiro frame para que
-    // context.read<SearchBloc>() já esteja disponível na árvore.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final blockProvider = context.read<BlockProvider>();
       _lastKnownBlockedIds = Set.from(blockProvider.allBlockedIds);
@@ -77,17 +72,12 @@ class _SearchViewState extends State<_SearchView> {
   @override
   void dispose() {
     _scrollController.dispose();
-    // Remove o listener com segurança — o BlockProvider pode ter sido
-    // descartado antes da tela se o usuário fizer logout.
     try {
       context.read<BlockProvider>().removeListener(_onBlockProviderChanged);
     } catch (_) {}
     super.dispose();
   }
 
-  /// Chamado sempre que o BlockProvider notifica mudanças.
-  /// Só dispara o evento se os IDs realmente mudaram, evitando rebuilds
-  /// causados por outras propriedades do provider (ex: isLoading).
   void _onBlockProviderChanged() {
     if (!mounted) return;
 
@@ -292,7 +282,6 @@ class _SearchViewState extends State<_SearchView> {
   }
 
   Widget _buildUsersList(BuildContext context, SearchState state) {
-    // Usa visibleUsers (já filtrado por blockedIds) em vez de users bruto.
     final users = state.visibleUsers;
 
     return ListView.builder(
@@ -328,7 +317,8 @@ class _SearchViewState extends State<_SearchView> {
   Widget _buildPartiesList(BuildContext context, SearchState state) {
     return ListView.builder(
       controller: _scrollController,
-      itemCount: state.parties.length + (state.pagination.isLoadingMore ? 1 : 0),
+      itemCount:
+          state.parties.length + (state.pagination.isLoadingMore ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == state.parties.length) {
           return const Padding(
@@ -352,74 +342,101 @@ class _SearchViewState extends State<_SearchView> {
                     longitude: state.filters.longitude!,
                   )
                 : null,
-            onRefresh: () => context
-                .read<SearchBloc>()
-                .add(const SearchRefreshRequested()),
+            onRefresh: () =>
+                context.read<SearchBloc>().add(const SearchRefreshRequested()),
+            userData: {},
           ),
         );
       },
     );
   }
 
-  /// Exibe o bottom sheet de filtros com [IbgeService] injetado.
+  /// 🔥 CORREÇÃO: captura o bloc ANTES de abrir o sheet (enquanto o context
+  /// ainda está na árvore do BlocProvider) e o reinjecta via BlocProvider.value
+  /// dentro da nova rota do modal — que tem seu próprio contexto isolado.
   void _showFilterSheet(BuildContext context, SearchState state) {
+    // Captura a instância do bloc no contexto atual, que tem acesso ao provider.
+    final bloc = context.read<SearchBloc>();
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: TabuTheme.main.scaffoldBackgroundColor,
+      barrierColor: Colors.black54,
+      elevation: 0,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.5,
-        minChildSize: 0.35,
-        maxChildSize: 0.85,
-        builder: (_, scrollController) => SingleChildScrollView(
-          controller: scrollController,
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            top: 16,
-            // Evita que o teclado cubra os campos
-            bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Handle visual do sheet
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2),
+      // 🔥 BlocProvider.value injeta o bloc existente (sem criar novo)
+      // na árvore do modal, que tem contexto separado do Scaffold.
+      builder: (_) => BlocProvider.value(
+        value: bloc,
+        child: Material(
+          color: TabuTheme.main.scaffoldBackgroundColor,
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.5,
+            minChildSize: 0.35,
+            maxChildSize: 0.85,
+            builder: (sheetContext, scrollController) {
+              return Container(
+                color: TabuTheme.main.scaffoldBackgroundColor,
+                child: SingleChildScrollView(
+                  controller: scrollController,
+                  padding: EdgeInsets.only(
+                    left: 16,
+                    right: 16,
+                    top: 16,
+                    bottom:
+                        MediaQuery.of(sheetContext).viewInsets.bottom + 16,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'Filtrar por localização',
+                        style: Theme.of(sheetContext)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 16),
+                      FilterDropdown(
+                        ibgeService: _ibgeService,
+                        selectedEstado: state.filters.estadoSigla,
+                        selectedCidade: state.filters.cidadeNome,
+                        selectedBairro: state.filters.bairro,
+                        onApply: ({estadoSigla, cidadeNome, bairro}) {
+                          // Fecha o sheet antes de disparar o evento.
+                          Navigator.pop(sheetContext);
+                          // 🔥 Usa a instância capturada — não depende do
+                          // context do modal que já foi descartado.
+                          bloc.add(
+                            SearchLocationFilterApplied(
+                              estadoSigla: estadoSigla,
+                              cidadeNome: cidadeNome,
+                              bairro: bairro,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              Text(
-                'Filtrar por localização',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 16),
-              FilterDropdown(
-                ibgeService: _ibgeService,
-                selectedEstado: state.filters.estadoSigla,
-                selectedCidade: state.filters.cidadeNome,
-                selectedBairro: state.filters.bairro,
-                onApply: ({estadoSigla, cidadeNome, bairro}) {
-                  Navigator.pop(context);
-                  context.read<SearchBloc>().add(SearchLocationFilterApplied(
-                        estadoSigla: estadoSigla,
-                        cidadeNome: cidadeNome,
-                        bairro: bairro,
-                      ));
-                },
-              ),
-            ],
+              );
+            },
           ),
         ),
       ),
@@ -495,8 +512,7 @@ class _Tab extends StatelessWidget {
               Text(
                 label,
                 style: TextStyle(
-                  fontWeight:
-                      isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                   color: isSelected
                       ? Theme.of(context).colorScheme.primary
                       : Colors.grey,

@@ -156,6 +156,14 @@ class SearchRepositoryImpl implements ISearchRepository {
 
   @override
   void invalidatePartiesCache() => _remoteDataSource.invalidatePartiesCache();
+  
+  /// 🔥 NOVO: Invalida cache de páginas ao mudar filtros.
+  /// 
+  /// Chamado pelo BLoC antes de aplicar novos filtros de localização
+  /// para garantir que buscas subsequentes busquem dados frescos do Firebase
+  /// ao invés de retornar páginas cacheadas com filtros antigos.
+  @override
+  void invalidateFiltersCache() => _remoteDataSource.invalidateFiltersCache();
 }
 
 class SearchRepositoryException implements Exception {

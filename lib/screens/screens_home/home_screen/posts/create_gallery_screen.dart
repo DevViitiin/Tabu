@@ -59,7 +59,7 @@ class _CreateGalleryItemScreenState extends State<CreateGalleryItemScreen> {
   _PublishStep _publishStep = _PublishStep.idle;
   double _uploadProgress = 0.0;
 
-  static const int _maxVideoSeconds = 15;
+  static const int _maxVideoSeconds = 10;
 
   bool get _publicando =>
       _publishStep != _PublishStep.idle &&

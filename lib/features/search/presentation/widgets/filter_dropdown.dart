@@ -3,28 +3,15 @@
 import 'package:flutter/material.dart';
 import 'package:tabuapp/features/search/data/services/ibge_service.dart';
 
+import '../../../../core/theme/tabu_theme.dart';
+
 /// Widget de dropdown para filtros de localização (estado, cidade, bairro).
-///
-/// Responsabilidade: Exibir e capturar seleção de filtros em cascata.
-/// Carrega estados e cidades via [IbgeService] e notifica via [onApply].
-/// Completamente desacoplado do BLoC — comunica via [onApply].
 class FilterDropdown extends StatefulWidget {
-  /// Serviço IBGE para buscar estados e cidades.
   final IbgeService ibgeService;
-
-  /// Lista de bairros disponíveis para a cidade selecionada (opcional).
   final List<String>? bairros;
-
-  /// Estado atualmente selecionado (para sincronizar com o BLoC).
   final String? selectedEstado;
-
-  /// Cidade atualmente selecionada.
   final String? selectedCidade;
-
-  /// Bairro atualmente selecionado.
   final String? selectedBairro;
-
-  /// Callback ao aplicar os filtros selecionados.
   final void Function({
     String? estadoSigla,
     String? cidadeNome,
@@ -46,7 +33,7 @@ class FilterDropdown extends StatefulWidget {
 }
 
 class _FilterDropdownState extends State<FilterDropdown> {
-  // ── Seleções ────────────────────────────────────────────────────────────
+  // ── Seleções (usamos sigla/nome como String — sem comparação por referência)
 
   String? _estadoSigla;
   String? _cidadeNome;
@@ -84,13 +71,13 @@ class _FilterDropdownState extends State<FilterDropdown> {
   void didUpdateWidget(FilterDropdown oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.selectedEstado != oldWidget.selectedEstado) {
-      _estadoSigla = widget.selectedEstado;
+      setState(() => _estadoSigla = widget.selectedEstado);
     }
     if (widget.selectedCidade != oldWidget.selectedCidade) {
-      _cidadeNome = widget.selectedCidade;
+      setState(() => _cidadeNome = widget.selectedCidade);
     }
     if (widget.selectedBairro != oldWidget.selectedBairro) {
-      _bairro = widget.selectedBairro;
+      setState(() => _bairro = widget.selectedBairro);
     }
   }
 
@@ -151,7 +138,7 @@ class _FilterDropdownState extends State<FilterDropdown> {
       children: [
         // ── Dropdown Estado ──────────────────────────────────────────────
         if (_loadingEstados)
-          _LoadingField(label: 'Estado')
+          const _LoadingField(label: 'Estado')
         else if (_errorEstados != null)
           _ErrorField(
             label: 'Estado',
@@ -165,7 +152,7 @@ class _FilterDropdownState extends State<FilterDropdown> {
 
         // ── Dropdown Cidade ──────────────────────────────────────────────
         if (_estadoSigla != null && _loadingCidades)
-          _LoadingField(label: 'Cidade')
+          const _LoadingField(label: 'Cidade')
         else if (_errorCidades != null)
           _ErrorField(
             label: 'Cidade',
@@ -189,58 +176,106 @@ class _FilterDropdownState extends State<FilterDropdown> {
     );
   }
 
+  // ── Dropdowns ────────────────────────────────────────────────────────────
+
+  /// 🔥 CORREÇÃO: usa String? (sigla) como tipo do dropdown — evita comparação
+  /// por referência de objetos EstadoIbge sem operator==.
   Widget _buildEstadoDropdown() {
-    return _buildDropdown<EstadoIbge>(
-      label: 'Estado',
-      value: _estadoSigla != null
-          ? _estados.where((e) => e.sigla == _estadoSigla).firstOrNull
-          : null,
-      items: _estados,
-      itemLabel: (e) => '${e.sigla} — ${e.nome}',
-      onChanged: (estado) {
+    return DropdownButtonFormField<String>(
+      value: _estadoSigla,
+      dropdownColor: TabuTheme.main.scaffoldBackgroundColor,
+      decoration: InputDecoration(
+        labelText: 'Estado',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+      items: [
+        DropdownMenuItem<String>(
+          value: null,
+          child: Text('Todos', style: TextStyle(color: Colors.grey.shade600)),
+        ),
+        ..._estados.map(
+          (e) => DropdownMenuItem<String>(
+            value: e.sigla,
+            child: Text('${e.sigla} — ${e.nome}'),
+          ),
+        ),
+      ],
+      onChanged: (sigla) {
         setState(() {
-          _estadoSigla = estado?.sigla;
+          _estadoSigla = sigla;
           _cidadeNome = null;
           _bairro = null;
           _cidades = [];
         });
-        if (estado != null) {
-          _loadCidades(estado.sigla);
+        if (sigla != null) {
+          _loadCidades(sigla);
         }
       },
     );
   }
 
+  /// 🔥 CORREÇÃO: usa String? (nome) como tipo do dropdown — mesma razão.
   Widget _buildCidadeDropdown() {
-    return _buildDropdown<CidadeIbge>(
-      label: 'Cidade',
-      value: _cidadeNome != null
-          ? _cidades.where((c) => c.nome == _cidadeNome).firstOrNull
-          : null,
-      items: _cidades,
-      itemLabel: (c) => c.nome,
-      onChanged: _estadoSigla == null
-          ? null
-          : (cidade) {
+    final enabled = _estadoSigla != null && _cidades.isNotEmpty;
+
+    return DropdownButtonFormField<String>(
+      value: _cidadeNome,
+      dropdownColor: TabuTheme.main.scaffoldBackgroundColor,
+      decoration: InputDecoration(
+        labelText: 'Cidade',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        enabled: enabled,
+      ),
+      items: [
+        DropdownMenuItem<String>(
+          value: null,
+          child: Text('Todas', style: TextStyle(color: Colors.grey.shade600)),
+        ),
+        ..._cidades.map(
+          (c) => DropdownMenuItem<String>(
+            value: c.nome,
+            child: Text(c.nome),
+          ),
+        ),
+      ],
+      onChanged: enabled
+          ? (nome) {
               setState(() {
-                _cidadeNome = cidade?.nome;
+                _cidadeNome = nome;
                 _bairro = null;
               });
-            },
-      enabled: _estadoSigla != null && _cidades.isNotEmpty,
+            }
+          : null,
     );
   }
 
   Widget _buildBairroDropdown() {
-    return _buildDropdown<String>(
-      label: 'Bairro',
+    return DropdownButtonFormField<String>(
       value: _bairro,
-      items: widget.bairros!,
-      itemLabel: (b) => b,
-      onChanged: _cidadeNome == null
-          ? null
-          : (value) => setState(() => _bairro = value),
-      enabled: _cidadeNome != null,
+      dropdownColor: TabuTheme.main.scaffoldBackgroundColor,
+      decoration: InputDecoration(
+        labelText: 'Bairro',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        enabled: _cidadeNome != null,
+      ),
+      items: [
+        DropdownMenuItem<String>(
+          value: null,
+          child: Text('Todos', style: TextStyle(color: Colors.grey.shade600)),
+        ),
+        ...widget.bairros!.map(
+          (b) => DropdownMenuItem<String>(value: b, child: Text(b)),
+        ),
+      ],
+      onChanged: _cidadeNome != null
+          ? (value) => setState(() => _bairro = value)
+          : null,
     );
   }
 
@@ -277,42 +312,6 @@ class _FilterDropdownState extends State<FilterDropdown> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildDropdown<T>({
-    required String label,
-    required T? value,
-    required List<T> items,
-    required String Function(T) itemLabel,
-    required ValueChanged<T?>? onChanged,
-    bool enabled = true,
-  }) {
-    return DropdownButtonFormField<T>(
-      value: value,
-      decoration: InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        enabled: enabled,
-      ),
-      items: [
-        DropdownMenuItem<T>(
-          value: null,
-          child: Text(
-            'Todos',
-            style: TextStyle(color: Colors.grey.shade600),
-          ),
-        ),
-        ...items.map(
-          (item) => DropdownMenuItem<T>(
-            value: item,
-            child: Text(itemLabel(item)),
-          ),
-        ),
-      ],
-      onChanged: enabled ? onChanged : null,
     );
   }
 }
@@ -368,8 +367,7 @@ class _ErrorField extends StatelessWidget {
         labelText: label,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide:
-              BorderSide(color: Theme.of(context).colorScheme.error),
+          borderSide: BorderSide(color: Theme.of(context).colorScheme.error),
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -396,7 +394,8 @@ class _ErrorField extends StatelessWidget {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text('Tentar novamente', style: TextStyle(fontSize: 12)),
+            child: const Text('Tentar novamente',
+                style: TextStyle(fontSize: 12)),
           ),
         ],
       ),
