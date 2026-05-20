@@ -108,6 +108,18 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
         if (mounted) setState(() => _focused[i] = _focusNodes[i].hasFocus);
       });
     }
+
+    // CORREÇÃO: Garantir que o primeiro campo receba foco após a tela carregar
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isSuccess) {
+        // Pequeno delay para garantir que a tela está pronta
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (mounted && !_isSuccess) {
+            _focusNodes[0].requestFocus();
+          }
+        });
+      }
+    });
   }
 
   @override
@@ -129,6 +141,10 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
   // ── Validação do código ────────────────────────────────────────────────────
   Future<void> _validateCode() async {
     if (!_codeComplete || _isLoading) return;
+    
+    // Remove o foco antes de validar para fechar o teclado
+    FocusScope.of(context).unfocus();
+    
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -184,8 +200,12 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
       if (index < _codeLength - 1) {
         _focusNodes[index + 1].requestFocus();
       } else {
-        _focusNodes[index].unfocus();
-        _validateCode();
+        // Último dígito - remove o foco e valida
+        FocusScope.of(context).unfocus();
+        // Pequeno delay para garantir que o valor foi processado
+        Future.delayed(const Duration(milliseconds: 100), () {
+          if (mounted) _validateCode();
+        });
       }
     }
   }
@@ -203,7 +223,7 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      resizeToAvoidBottomInset: false,
+      resizeToAvoidBottomInset: true, // CORREÇÃO: true para redimensionar com teclado
       backgroundColor: TabuColors.bg,
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
@@ -571,6 +591,12 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
             maxLength: 1,
             keyboardType: TextInputType.text,
             textCapitalization: TextCapitalization.characters,
+            // CORREÇÃO: Adicionar enableInteractiveSelection
+            enableInteractiveSelection: false,
+            // CORREÇÃO: Adicionar showCursor
+            showCursor: true,
+            // CORREÇÃO: Forçar abertura do teclado em tablets
+            autofocus: index == 0, // Apenas o primeiro campo tem autofocus
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9]')),
               LengthLimitingTextInputFormatter(1),
@@ -598,6 +624,12 @@ class _AccessCodeScreenState extends State<AccessCodeScreen>
               isCollapsed: false,
             ),
             onChanged: (v) => _onDigitChanged(index, v),
+            // CORREÇÃO: Adicionar onTap para garantir que o teclado abra ao tocar
+            onTap: () {
+              if (!_focusNodes[index].hasFocus) {
+                _focusNodes[index].requestFocus();
+              }
+            },
           ),
         ),
       ),
